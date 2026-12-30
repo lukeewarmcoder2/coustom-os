@@ -1,0 +1,160 @@
+/// Experimental Blood `pkg/ui` prototype: "About Coustom OS" (kept on exp/blood-ui branch).
+namespace exp_about_ui
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Refresh,
+    Quit,
+}
+
+pub struct State {
+    pub os_name: str,
+    pub kernel: str,
+    pub mem_used_mib: u64,
+    pub mem_total_mib: u64,
+    pub refreshes: u64,
+}
+
+priv fn read_mem_mib(meminfo: str, key: str) -> u64 {
+    for line in meminfo.lines() {
+        if line.starts_with(key) {
+            let rest = line.replace(key, "").trim()
+            let parts = rest.split(" ")
+            let kb = std.num.parse_u64(parts.get_cloned(0) ?? "0") catch {
+                std.Malformed { .. } => 0,
+                std.Overflow { .. } => 0,
+            }
+            return kb / 1024
+        }
+    }
+    0
+}
+
+priv fn load_state(prev_count: u64) -> State needs { std.sys.Fs } {
+    let mem = std.sys.Fs.read_text("/proc/meminfo") ?? ""
+    let total = read_mem_mib(mem, "MemTotal:")
+    let avail = read_mem_mib(mem, "MemAvailable:")
+    let used = if total > avail { total - avail } else { 0 }
+    let rel = std.sys.Fs.read_text("/proc/sys/kernel/osrelease") ?? "Linux"
+    State {
+        os_name: "Coustom OS 0.1.0",
+        kernel: rel.trim(),
+        mem_used_mib: used,
+        mem_total_mib: total,
+        refreshes: prev_count,
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x121726, 1.0)),
+        pad: ui.Insets.all(28.0),
+    })
+    let card_style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1A2035, 0.94)),
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(0x1D243B, 1.0),
+            to: ui.Color.from_rgb(0x171D30, 1.0),
+            vertical: true,
+            rim_alpha: 0.14,
+        }),
+        border: .Some(ui.Color.from_rgb(0x7DCFFF, 0.25)),
+        border_w: 1.0,
+        radius: 16.0,
+        squircle: true,
+        glass: ui.Glass.Surface,
+        glass_rim: .Some(ui.GlassRim { sheen: 0.55, prism: 0.15 }),
+        pad: ui.Insets.all(20.0),
+    })
+    let title_st = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xE8ECF8, 1.0)),
+        font: ui.Font.sized(24.0, 0),
+    })
+    let sub_st = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x8B95B8, 1.0)),
+        font: ui.Font.sized(13.0, 0),
+    })
+    let label_st = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x8B95B8, 1.0)),
+        font: ui.Font.sized(12.0, 0),
+    })
+    let val_st = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xE8ECF8, 1.0)),
+        font: ui.Font { size_pt: 13.0, tabular_digits: true },
+    })
+    let pill_st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x73DACA, 0.16)),
+        border: .Some(ui.Color.from_rgb(0x73DACA, 0.45)),
+        border_w: 1.0,
+        radius: 10.0,
+        color: .Some(ui.Color.from_rgb(0x73DACA, 1.0)),
+        font: ui.Font.sized(11.0, 0),
+        pad: ui.Insets.xy(10.0, 4.0),
+    })
+    let primary_btn = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x7DCFFF, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0xA5E0FF, 1.0)),
+        color: .Some(ui.Color.from_rgb(0x0A0D16, 1.0)),
+        radius: 9.0,
+        squircle: true,
+        pad: ui.Insets.xy(16.0, 8.0),
+    })
+    let ghost_btn = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x222A44, 1.0)),
+        hover_bg: .Some(ui.Color.from_rgb(0x2A3454, 1.0)),
+        border: .Some(ui.Color.from_rgb(0xFFFFFF, 0.14)),
+        border_w: 1.0,
+        color: .Some(ui.Color.from_rgb(0xE8ECF8, 1.0)),
+        radius: 9.0,
+        squircle: true,
+        pad: ui.Insets.xy(16.0, 8.0),
+    })
+
+    v.col("root", ui.Box { h: .Fill, gap: 18.0, style: root_bg }) { mut v =>
+        v.col("hero", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("title", s.os_name, title_st)
+            v.text("sub", "Experimental Blood pkg/ui  ·  Midnight Aurora", sub_st)
+            v.text("pill", "Blood 0.0.26  ·  9 native helpers  ·  refresh #${s.refreshes}", pill_st)
+        }
+        v.col("card", ui.Box { gap: 10.0, style: card_style }) { mut v =>
+            v.row("r1", ui.Box { gap: 12.0, justify: .SpaceBetween }) { mut v =>
+                v.text("k1", "KERNEL", label_st)
+                v.text("v1", s.kernel, val_st)
+            }
+            v.row("r2", ui.Box { gap: 12.0, justify: .SpaceBetween }) { mut v =>
+                v.text("k2", "MEMORY", label_st)
+                v.text("v2", "${s.mem_used_mib} / ${s.mem_total_mib} MiB", val_st)
+            }
+            v.row("r3", ui.Box { gap: 12.0, justify: .SpaceBetween }) { mut v =>
+                v.text("k3", "TOOLKIT", label_st)
+                v.text("v3", "Blood pkg/ui (squircle + GlassRim)", val_st)
+            }
+        }
+        v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
+            v.button_styled("refresh", "Refresh", primary_btn, Msg.Refresh)
+            v.button_styled("quit", "Close", ghost_btn, Msg.Quit)
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs } {
+    let initial = load_state(0)
+    provide { ui.WindowHost } {
+        ui.app.run(
+            "About Coustom OS (Blood UI Prototype)",
+            520.0,
+            340.0,
+            move initial,
+            draw,
+            |mut s, move msg, mut cmds| {
+                match move msg {
+                    Msg.Refresh => {
+                        let next = load_state(s.refreshes + 1)
+                        s = next
+                    },
+                    Msg.Quit => cmds.quit(),
+                }
+            },
+        )
+    }
+}

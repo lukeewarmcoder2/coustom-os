@@ -1,0 +1,7 @@
+namespace exp_about_ui
+
+test "parses meminfo cleanly" {
+    assert read_mem_mib("MemTotal:  4096000 kB\n", "MemTotal:") == 4000
+    assert read_mem_mib("MemAvailable:  1024000 kB\n", "MemAvailable:") == 1000
+    assert read_mem_mib("", "MemTotal:") == 0
+}
