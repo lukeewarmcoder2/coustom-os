@@ -1,22 +1,22 @@
 de_running=yes
 mem_total_mib=954
-mem_used_mib=292
+mem_used_mib=285
 failed_units=0
 --- failed units
 --- boot time
-Startup finished in 3.084s (kernel) + 1.781s (userspace) = 4.866s 
-graphical.target reached after 1.721s in userspace.
+Startup finished in 3.077s (kernel) + 1.782s (userspace) = 4.860s 
+graphical.target reached after 1.720s in userspace.
 --- top RSS (KiB)
-88560 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.lGrpR6twKM
-47128 /usr/local/bin/coustom-shell
-20720 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
-19652 /usr/sbin/NetworkManager --no-daemon
-11956 /sbin/init
-10700 /lib/systemd/systemd --user
- 8432 /lib/systemd/systemd-journald
- 8028 /lib/systemd/systemd-logind
- 6076 /lib/systemd/systemd-udevd
- 6044 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
- 4380 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
- 4240 ps -eo rss=,args= --sort=-rss
+87204 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.Pu5yeHGTqq
+45248 /usr/local/bin/coustom-shell
+22032 /usr/sbin/NetworkManager --no-daemon
+20664 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
+11972 /sbin/init
+10740 /lib/systemd/systemd --user
+ 8440 /lib/systemd/systemd-journald
+ 8000 /lib/systemd/systemd-logind
+ 6244 /lib/systemd/systemd-udevd
+ 6128 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
+ 4480 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+ 4280 ps -eo rss=,args= --sort=-rss
 --- errors
