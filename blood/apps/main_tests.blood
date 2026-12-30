@@ -1,0 +1,64 @@
+namespace apps
+
+test "strips field codes and unescapes percent" {
+    assert strip_field_codes("falkon %u --private") == "falkon --private"
+    assert strip_field_codes("mousepad %F") == "mousepad"
+    assert strip_field_codes("app %%s %U  %i") == "app %s"
+}
+
+test "picks first non-generic category" {
+    assert primary_category(["Application", "GTK", "Network", "WebBrowser"]) == "Network"
+    assert primary_category(["X-Custom", "Qt"]) == "Other"
+    assert primary_category([]) == "Other"
+}
+
+test "xdg precedence overrides and masks system entries" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/user/apps")?
+        std.sys.Fs.make_dir_all("/sys/apps/sub")?
+
+        std.sys.write_text(
+            "/sys/apps/editor.desktop",
+            "[Desktop Entry]\nType=Application\nName=Editor\nExec=old-ed %f\nCategories=GTK;Utility;\n[Desktop Action New]\nName=Ignored\nExec=nope\n",
+        )?
+        std.sys.write_text(
+            "/sys/apps/hidden-by-user.desktop",
+            "[Desktop Entry]\nType=Application\nName=Bloat\nExec=bloat\n",
+        )?
+        std.sys.write_text(
+            "/sys/apps/sub/term.desktop",
+            "[Desktop Entry]\nType=Application\nName=Terminal\nExec=lxterminal\nName[fr]=TerminalFR\nCategories=System;TerminalEmulator;\n",
+        )?
+        std.sys.write_text(
+            "/user/apps/editor.desktop",
+            "[Desktop Entry]\nType=Application\nName=Editor\nExec=new-ed %U\nComment=Override\nCategories=Development;\n",
+        )?
+        std.sys.write_text(
+            "/user/apps/hidden-by-user.desktop",
+            "[Desktop Entry]\nType=Application\nName=Bloat\nExec=bloat\nHidden=true\n",
+        )?
+        std.sys.write_text(
+            "/user/apps/not-app.desktop",
+            "[Desktop Entry]\nType=Link\nName=Docs\nURL=https://example.com\n",
+        )?
+
+        let entries = scan_dirs(["/user/apps", "/sys/apps"])
+        assert entries.len() == 2
+
+        let first = entries[0]
+        assert first.name == "Editor"
+        assert first.id == "editor.desktop"
+        assert first.launch_cmd == "new-ed"
+        assert first.primary_category == "Development"
+        assert first.comment == "Override"
+
+        let second = entries[1]
+        assert second.name == "Terminal"
+        assert second.id == "sub-term.desktop"
+        assert second.primary_category == "System"
+
+        let rendered = render_text(entries)
+        assert rendered.contains("Editor\tDevelopment\tnew-ed\n")
+        assert rendered.contains("Terminal\tSystem\tlxterminal\n")
+    }
+}

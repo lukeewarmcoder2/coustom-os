@@ -11,12 +11,20 @@ require_root
 [[ -x ${ROOTFS_DIR}/usr/bin/env ]] || { log ERROR "No rootfs at ${ROOTFS_DIR}"; exit 1; }
 
 PREFIX="${ROOTFS_DIR}/opt/blood"
-TOOL="${ROOTFS_DIR}/usr/local/bin/coustom-info"
 LINKS=("${ROOTFS_DIR}/usr/local/bin/blood" "${ROOTFS_DIR}/usr/local/bin/clang")
+# Format: "<blood subdir>:<entry>:<installed binary name>"
+BLOOD_TOOLS=(
+    "sysinfo:sysinfo.main:coustom-info"
+    "apps:apps.main:coustom-apps"
+)
 
-# Always strip first so a cached rootfs cannot keep a stale toolchain.
+# Always strip first so a cached rootfs cannot keep a stale toolchain or tool.
 rm -rf -- "${PREFIX}"
-rm -f -- "${TOOL}" "${LINKS[@]}"
+rm -f -- "${LINKS[@]}"
+for spec in "${BLOOD_TOOLS[@]}"; do
+    IFS=: read -r _subdir _entry bin_name <<<"${spec}"
+    rm -f -- "${ROOTFS_DIR}/usr/local/bin/${bin_name}"
+done
 if [[ $WITH_BLOOD != 1 ]]; then
     log INFO "WITH_BLOOD=${WITH_BLOOD}: Blood left out of the image."
     exit 0
@@ -58,7 +66,7 @@ chmod 0755 "${PREFIX}"
 ln -s /opt/blood/blood "${ROOTFS_DIR}/usr/local/bin/blood"
 ln -s /usr/bin/clang-16 "${ROOTFS_DIR}/usr/local/bin/clang"
 
-# --- Build coustom-info inside the target (its glibc, its clang) ---------------
+# --- Build Blood tools inside the target (its glibc, its clang) ----------------
 # Private /dev, as in stage 2: never expose the host's device nodes.
 mount -t tmpfs -o mode=0755,nosuid tmpfs "${ROOTFS_DIR}/dev"
 for node in "null 1 3" "zero 1 5" "urandom 1 9"; do
@@ -68,15 +76,20 @@ done
 mount -t proc proc "${ROOTFS_DIR}/proc"
 
 BUILD_DIR="$(mktemp -d "${ROOTFS_DIR}/tmp/blood-build.XXXXXX")"
-cp -a "${SCRIPT_DIR}/../blood/sysinfo" "${BUILD_DIR}/src"
 inner="/tmp/${BUILD_DIR##*/}"
 
-log INFO "Testing and building coustom-info..."
-# BLOOD_CPU=generic keeps the shipped binary usable on pre-Haswell hardware.
-chroot "${ROOTFS_DIR}" /usr/bin/env -i \
-    PATH=/usr/local/bin:/usr/bin:/bin HOME="${inner}" BLOOD_CPU=generic \
-    /bin/sh -c 'cd -- "$1/src" && blood test . && blood build sysinfo.main -o "$1/coustom-info"' \
-    sh "${inner}" 2>&1 | tee -a "${LOG_DIR}/blood.log"
+for spec in "${BLOOD_TOOLS[@]}"; do
+    IFS=: read -r subdir entry bin_name <<<"${spec}"
+    cp -a "${SCRIPT_DIR}/../blood/${subdir}" "${BUILD_DIR}/${subdir}"
 
-install -m 0755 "${BUILD_DIR}/coustom-info" "${TOOL}"
-log INFO "Blood ${BLOOD_VERSION} installed; coustom-info built."
+    log INFO "Testing and building ${bin_name} (blood/${subdir})..."
+    # BLOOD_CPU=generic keeps shipped binaries usable on pre-Haswell hardware.
+    chroot "${ROOTFS_DIR}" /usr/bin/env -i \
+        PATH=/usr/local/bin:/usr/bin:/bin HOME="${inner}" BLOOD_CPU=generic \
+        /bin/sh -c 'cd -- "$1/$2" && blood test . && blood build "$3" -o "$1/$4"' \
+        sh "${inner}" "${subdir}" "${entry}" "${bin_name}" 2>&1 | tee -a "${LOG_DIR}/blood.log"
+
+    install -m 0755 "${BUILD_DIR}/${bin_name}" "${ROOTFS_DIR}/usr/local/bin/${bin_name}"
+done
+
+log INFO "Blood ${BLOOD_VERSION} installed; built ${#BLOOD_TOOLS[@]} tool(s)."

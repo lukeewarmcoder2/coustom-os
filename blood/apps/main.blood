@@ -1,0 +1,349 @@
+/// `coustom-apps`: scan XDG `.desktop` files with precedence-aware overrides.
+namespace apps
+
+priv const USAGE: str = "usage: coustom-apps [--json] [--dir DIR]...\n"
+priv const MAX_SCAN_DEPTH: u64 = 4
+
+/// One visible application entry for the Start menu or any future UI.
+@derive(std.Json)
+pub struct Entry {
+    pub id: str,
+    pub name: str,
+    pub exec_cmd: str,
+    pub launch_cmd: str,
+    pub icon: str,
+    pub categories: Vec<str>,
+    pub primary_category: str,
+    pub comment: str,
+    pub filepath: str,
+}
+
+/// Outcome of parsing a single `.desktop` file.
+priv enum Parsed {
+    Show(Entry),
+    Mask,
+    Ignore,
+}
+
+/// Lowercases ASCII letters without corrupting UTF-8 sequences.
+priv fn ascii_lower(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => text.clone(),
+    }
+}
+
+priv fn is_field_code(b: u8) -> bool {
+    b == 102 || b == 70 || b == 117 || b == 85 ||
+    b == 100 || b == 68 || b == 110 || b == 78 ||
+    b == 105 || b == 99 || b == 107 || b == 118 || b == 109
+}
+
+/// Removes XDG Exec field codes (`%f`, `%F`, `%u`, `%U`, ...), unescapes `%%`,
+/// and collapses consecutive ASCII spaces.
+pub fn strip_field_codes(exec_cmd: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(exec_cmd.len())
+    let n = exec_cmd.len()
+    let i: u64 = 0
+    let last_space = true
+    while i < n {
+        let b = exec_cmd.byte(i)
+        if b == 37 && i + 1 < n {
+            let next = exec_cmd.byte(i + 1)
+            if next == 37 {
+                out.push_byte(37)
+                last_space = false
+                i += 2
+                continue
+            }
+            if is_field_code(next) {
+                i += 2
+                continue
+            }
+        }
+        if b == 32 || b == 9 {
+            if !last_space {
+                out.push_byte(32)
+                last_space = true
+            }
+        } else {
+            out.push_byte(b)
+            last_space = false
+        }
+        i += 1
+    }
+    let raw = out.to_str() catch {
+        std.Malformed { .. } => exec_cmd.trim(),
+    }
+    raw.trim()
+}
+
+priv fn parse_categories(raw: str) -> Vec<str> {
+    let cats: Vec<str> = []
+    for part in raw.split(";") {
+        let c = part.trim()
+        if !c.is_empty() {
+            cats.push(c)
+        }
+    }
+    cats
+}
+
+/// First non-generic category name, matching `de/desktop_entry.py`.
+pub fn primary_category(categories: [str]) -> str {
+    for cat in categories {
+        let skip = cat == "Application" || cat == "GTK" || cat == "Qt" ||
+            cat == "GNOME" || cat == "KDE" || cat == "XFCE" ||
+            cat == "X-" || cat.starts_with("X-")
+        if !skip {
+            return cat.clone()
+        }
+    }
+    "Other"
+}
+
+priv fn is_true(val: str) -> bool {
+    ascii_lower(val.trim()) == "true"
+}
+
+/// Parses `[Desktop Entry]` from `.desktop` contents.
+/// Returns `.Mask` when `Hidden=true` or `NoDisplay=true` so a user override
+/// hides a lower-precedence system entry with the same desktop-file-id.
+priv fn parse_desktop_entry(text: str, desktop_id: str, filepath: str) -> Parsed {
+    let seen_entry = false
+    let in_entry = false
+    let entry_type = "Application"
+    let name = ""
+    let exec_cmd = ""
+    let icon = ""
+    let categories_raw = ""
+    let comment = ""
+    let no_display = false
+    let hidden = false
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        if line.starts_with("[") && line.ends_with("]") {
+            if line == "[Desktop Entry]" {
+                in_entry = true
+                seen_entry = true
+            } else {
+                in_entry = false
+            }
+            continue
+        }
+        if !in_entry {
+            continue
+        }
+        let eq = line.find("=") catch {
+            NotFound { .. } => continue,
+        }
+        let key = line[0..eq].trim()
+        let val = line[eq + 1..line.len()].trim()
+        if key == "Type" {
+            entry_type = val
+        } else if key == "Name" {
+            name = val
+        } else if key == "Exec" {
+            exec_cmd = val
+        } else if key == "Icon" {
+            icon = val
+        } else if key == "Categories" {
+            categories_raw = val
+        } else if key == "Comment" {
+            comment = val
+        } else if key == "NoDisplay" {
+            no_display = is_true(val)
+        } else if key == "Hidden" {
+            hidden = is_true(val)
+        }
+    }
+
+    if !seen_entry {
+        return .Ignore
+    }
+    if hidden || no_display {
+        return .Mask
+    }
+    if entry_type != "Application" || name.is_empty() || exec_cmd.is_empty() {
+        return .Ignore
+    }
+
+    let cats = parse_categories(categories_raw)
+    let primary = primary_category(cats)
+    let launch = strip_field_codes(exec_cmd)
+    .Show(Entry {
+        id: desktop_id.clone(),
+        name: name,
+        exec_cmd: exec_cmd,
+        launch_cmd: launch,
+        icon: icon,
+        categories: cats,
+        primary_category: primary,
+        comment: comment,
+        filepath: filepath.clone(),
+    })
+}
+
+priv struct FileCandidate {
+    id: str,
+    path: str,
+}
+
+priv fn collect_files(
+    dir: str,
+    prefix: str,
+    depth: u64,
+    mut out: Vec<FileCandidate>,
+) needs { std.sys.Fs } {
+    if depth > MAX_SCAN_DEPTH {
+        return
+    }
+    let items = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => return,
+    }
+    items.sort_by_key { item => item.name.clone() }
+    for item in items {
+        let full = std.path.join(dir, item.name)
+        match item.kind {
+            .Dir => {
+                let next_prefix = "${prefix}${item.name}-"
+                collect_files(full, next_prefix, depth + 1, mut out)
+            },
+            .File | .Symlink => {
+                if item.name.ends_with(".desktop") {
+                    out.push(FileCandidate {
+                        id: "${prefix}${item.name}",
+                        path: full,
+                    })
+                }
+            },
+            .Other => continue,
+        }
+    }
+}
+
+priv fn push_unique_dir(mut dirs: Vec<str>, mut seen: Set<str>, dir: str) {
+    let trimmed = dir.trim()
+    if !trimmed.is_empty() && seen.insert(trimmed.clone()) {
+        dirs.push(trimmed)
+    }
+}
+
+/// Standard XDG application directories ordered highest-precedence first.
+pub fn default_app_dirs() -> Vec<str> needs { std.sys.Env } {
+    let dirs: Vec<str> = []
+    let seen: Set<str> = Set.new()
+
+    let data_home = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if !data_home.trim().is_empty() {
+        push_unique_dir(mut dirs, mut seen, std.path.join(data_home, "applications"))
+    } else {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if !home.trim().is_empty() {
+            push_unique_dir(mut dirs, mut seen, std.path.join(home, ".local/share/applications"))
+        }
+    }
+
+    let data_dirs = std.sys.Env.var("XDG_DATA_DIRS") ?? ""
+    let raw_dirs = if data_dirs.trim().is_empty() { "/usr/local/share:/usr/share" } else { data_dirs }
+    for base in raw_dirs.split(":") {
+        let cleaned = base.trim()
+        if !cleaned.is_empty() {
+            push_unique_dir(mut dirs, mut seen, std.path.join(cleaned, "applications"))
+        }
+    }
+    dirs
+}
+
+/// Scans application dirs ordered highest-precedence first.
+/// Higher-precedence entries override (or mask) lower-precedence ones sharing the same id.
+pub fn scan_dirs(dirs: [str]) -> Vec<Entry> needs { std.sys.Fs } {
+    let seen_ids: Set<str> = Set.new()
+    let seen_names: Set<str> = Set.new()
+    let entries: Vec<Entry> = []
+
+    for dir in dirs {
+        let files: Vec<FileCandidate> = []
+        collect_files(dir, "", 0, mut files)
+        for file in files {
+            if seen_ids.contains(file.id) {
+                continue
+            }
+            let text = std.sys.Fs.read_text(file.path) catch {
+                std.sys.IoError { .. } => continue,
+                std.Malformed { .. } => continue,
+            }
+            match parse_desktop_entry(text, file.id, file.path) {
+                .Show(entry) => {
+                    seen_ids.insert(file.id.clone())
+                    let name_key = ascii_lower(entry.name)
+                    if seen_names.insert(name_key) {
+                        entries.push(entry)
+                    }
+                },
+                .Mask => {
+                    seen_ids.insert(file.id.clone())
+                },
+                .Ignore => continue,
+            }
+        }
+    }
+
+    entries.sort_by_key { e => "${ascii_lower(e.name)}\n${e.id}" }
+    entries
+}
+
+pub fn render_text(entries: [Entry]) -> str {
+    let out = ""
+    for e in entries {
+        out.push("${e.name}\t${e.primary_category}\t${e.launch_cmd}\n")
+    }
+    out
+}
+
+/// Exit status: 0 on success, 1 if stdout fails, 2 on bad arguments.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let json = false
+    let dirs: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args.get_cloned(i) ?? ""
+        if arg == "--json" {
+            json = true
+            i += 1
+        } else if arg == "--dir" {
+            if i + 1 >= args.len() {
+                std.sys.Stdio.eprintln(USAGE.trim())
+                return 2
+            }
+            dirs.push(args.get_cloned(i + 1) ?? "")
+            i += 2
+        } else {
+            std.sys.Stdio.eprintln(USAGE.trim())
+            return 2
+        }
+    }
+
+    let scan_targets = if dirs.is_empty() { default_app_dirs() } else { dirs }
+    let entries = scan_dirs(scan_targets)
+    let out = if json { "${std.json.encode(entries)}\n" } else { render_text(entries) }
+    try {
+        std.sys.Stdio.write_out(out)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

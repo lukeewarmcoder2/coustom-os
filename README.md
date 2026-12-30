@@ -44,12 +44,16 @@ sudo ./03_build_iso.sh          # re-squashes + rebuilds the ISO
 ## Blood toolchain
 
 `build/05_install_blood.sh` installs the pinned Blood release into
-`/opt/blood` (with `clang-16`) and builds `coustom-info` from `blood/sysinfo`.
+`/opt/blood` (with `clang-16`) and builds the native Blood helpers:
+- `coustom-info` (`blood/sysinfo`) — procfs/OS snapshot (`--json`), used by Settings → About.
+- `coustom-apps` (`blood/apps`) — precedence-aware XDG `.desktop` scanner (`--json`), used by the Start menu via `de/desktop_entry.py` (with a Python fallback when absent).
+
 Skip it with `sudo WITH_BLOOD=0 ./run_build.sh`; `clang-16` stays in a rootfs
 that already has it. Stage 2 must run with the same `WITH_BLOOD` value.
 
-The toolchain needs an x86-64-v3 CPU. `coustom-info` is built for generic
-x86-64. Blood is pre-alpha: do not build anything security-sensitive with it.
+The toolchain needs an x86-64-v3 CPU. Shipped helper binaries are built for
+generic x86-64. Blood is pre-alpha: do not build anything security-sensitive
+with it.
 
 ## Known Phase-1 gaps (tracked, not blocking)
 

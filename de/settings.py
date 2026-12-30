@@ -9,7 +9,9 @@ Tabbed settings window with:
 """
 
 import argparse
+import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -304,15 +306,29 @@ class AboutTab(QWidget):
 
         layout.addSpacing(16)
 
-        # System info
-        info_lines = [
-            ("Kernel", self._run("uname -r")),
-            ("Architecture", self._run("uname -m")),
-            ("Hostname", self._run("hostname")),
-            ("Display Server", "X11 (Xorg + Openbox)"),
-            ("DE Toolkit", "Python 3 + PyQt6"),
-            ("Config File", str(SETTINGS_FILE)),
-        ]
+        # System info (prefers Blood-built coustom-info when available)
+        sysinfo = self._load_sysinfo()
+        if sysinfo:
+            info_lines = [
+                ("OS", str(sysinfo.get("os") or "(unknown)")),
+                ("Kernel", str(sysinfo.get("kernel") or self._run("uname -r"))),
+                ("CPU", f"{sysinfo.get('cpu', 'unknown')} ({sysinfo.get('cpu_threads', 0)} threads)"),
+                ("Memory", f"{sysinfo.get('mem_used_mib', 0)} / {sysinfo.get('mem_total_mib', 0)} MiB"),
+                ("Architecture", self._run("uname -m")),
+                ("Hostname", self._run("hostname")),
+                ("Display Server", "X11 (Xorg + Openbox)"),
+                ("DE Toolkit", "Python 3 + PyQt6 + Blood helpers"),
+                ("Config File", str(SETTINGS_FILE)),
+            ]
+        else:
+            info_lines = [
+                ("Kernel", self._run("uname -r")),
+                ("Architecture", self._run("uname -m")),
+                ("Hostname", self._run("hostname")),
+                ("Display Server", "X11 (Xorg + Openbox)"),
+                ("DE Toolkit", "Python 3 + PyQt6"),
+                ("Config File", str(SETTINGS_FILE)),
+            ]
 
         for label_text, value_text in info_lines:
             row = QHBoxLayout()
@@ -329,6 +345,20 @@ class AboutTab(QWidget):
             layout.addLayout(row)
 
         layout.addStretch()
+
+    @staticmethod
+    def _load_sysinfo() -> dict | None:
+        exe = shutil.which("coustom-info")
+        if not exe:
+            return None
+        try:
+            raw = subprocess.check_output(
+                [exe, "--json"], text=True, stderr=subprocess.DEVNULL, timeout=2.0
+            )
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
 
     @staticmethod
     def _run(cmd: str) -> str:
