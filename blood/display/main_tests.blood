@@ -1,0 +1,25 @@
+namespace display
+
+test "parses xrandr outputs and prefers primary connected output" {
+    let sample = "Screen 0: minimum 320 x 200, current 1920 x 1080\nVirtual-1 connected 1280x800+0+0\n   1280x800      60.00 +\n   1024x768      60.00\nHDMI-1 connected primary 1920x1080+0+0\n   1920x1080     60.00*+\n   1600x900      60.00\nDP-1 disconnected\n"
+    let info = parse_xrandr(sample)
+    assert info.available
+    assert info.primary_output == "HDMI-1"
+    assert info.outputs.len() == 3
+
+    let hdmi = info.outputs[1]
+    assert hdmi.name == "HDMI-1"
+    assert hdmi.primary
+    assert hdmi.modes.len() == 2
+    assert hdmi.modes[0].mode == "1920x1080"
+    assert hdmi.modes[0].current
+    assert hdmi.modes[0].preferred
+}
+
+test "validates resolution mode strings" {
+    assert is_valid_mode("1920x1080")
+    assert is_valid_mode("800x600")
+    assert !is_valid_mode("1920x")
+    assert !is_valid_mode("abc")
+    assert !is_valid_mode("1920x1080;rm")
+}

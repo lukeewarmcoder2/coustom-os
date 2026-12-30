@@ -1,0 +1,39 @@
+namespace config
+
+test "loads partial delta, validates bounds, and saves delta only" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/u/.config/coustom-os")?
+        std.sys.write_text(
+            "/home/u/.config/coustom-os/settings.json",
+            "{\"wallpaper_mode\":\"fit\",\"taskbar_height\":999,\"taskbar_accent\":\"bad\"}",
+        )?
+        let s = load("/home/u/.config/coustom-os/settings.json")
+        assert s.wallpaper_mode == "fit"
+        assert s.taskbar_height == 96
+        assert s.taskbar_accent == "#89b4fa"
+        assert s.font_size == 11
+
+        assert set_field(mut s, "taskbar_accent", "#f38ba8")
+        assert !set_field(mut s, "wallpaper_mode", "diagonal")
+        assert !set_field(mut s, "unknown_key", "x")
+        save("/home/u/.config/coustom-os/settings.json", s)?
+
+        let saved = std.sys.Fs.read_text("/home/u/.config/coustom-os/settings.json")?
+        assert saved.contains("wallpaper_mode")
+        assert saved.contains("#f38ba8")
+        assert !saved.contains("font_size")
+    }
+}
+
+test "corrupt or missing settings fall back to defaults" {
+    provide { std.sys.MemFs } {
+        let missing = load("/nope/settings.json")
+        assert missing.taskbar_height == 40
+        assert missing.wallpaper_mode == "fill"
+
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/settings.json", "{not json")?
+        let corrupt = load("/bad/settings.json")
+        assert corrupt.desktop_bg == "#181825"
+    }
+}

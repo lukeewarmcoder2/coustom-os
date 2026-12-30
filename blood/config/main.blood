@@ -1,0 +1,349 @@
+/// `coustom-config`: validated, atomic settings backend for `~/.config/coustom-os/settings.json`.
+namespace config
+
+priv const USAGE: str = "usage: coustom-config [--path FILE] [--json | get KEY | set KEY VALUE | save-json | reset]\n"
+
+@derive(std.Json)
+pub struct Settings {
+    pub taskbar_height: u64 = 40,
+    pub taskbar_bg: str = "#1e1e2e",
+    pub taskbar_fg: str = "#cdd6f4",
+    pub taskbar_accent: str = "#89b4fa",
+    pub taskbar_hover: str = "#313244",
+    pub taskbar_active: str = "#45475a",
+    pub startmenu_bg: str = "#1e1e2e",
+    pub startmenu_fg: str = "#cdd6f4",
+    pub startmenu_hover: str = "#313244",
+    pub startmenu_accent: str = "#89b4fa",
+    pub startmenu_width: u64 = 420,
+    pub startmenu_height: u64 = 560,
+    pub font_family: str = "Sans",
+    pub font_size: u64 = 11,
+    pub icon_size: u64 = 24,
+    pub border_radius: u64 = 4,
+    pub wallpaper: str = "",
+    pub wallpaper_mode: str = "fill",
+    pub desktop_bg: str = "#181825",
+    pub filemanager_icon_size: u64 = 48,
+}
+
+pub fn defaults() -> Settings {
+    Settings {}
+}
+
+priv fn is_hex_color(s: str) -> bool {
+    if s.len() != 7 || s.byte(0) != 35 {
+        return false
+    }
+    for i in 1..7 {
+        if !std.text.is_ascii_hexdigit(s.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_wallpaper_mode(s: str) -> bool {
+    s == "fill" || s == "fit" || s == "stretch" || s == "center" || s == "tile"
+}
+
+priv fn sanitize_color(val: str, fallback: str) -> str {
+    if is_hex_color(val) { val.clone() } else { fallback.clone() }
+}
+
+priv fn clamp_u64(val: u64, lo: u64, hi: u64) -> u64 {
+    if val < lo { lo } else if val > hi { hi } else { val }
+}
+
+/// Enforces safe bounds on numeric settings, hex colors, and wallpaper mode.
+pub fn normalize(raw: Settings) -> Settings {
+    let d = defaults()
+    Settings {
+        taskbar_height: clamp_u64(raw.taskbar_height, 24, 96),
+        taskbar_bg: sanitize_color(raw.taskbar_bg, d.taskbar_bg),
+        taskbar_fg: sanitize_color(raw.taskbar_fg, d.taskbar_fg),
+        taskbar_accent: sanitize_color(raw.taskbar_accent, d.taskbar_accent),
+        taskbar_hover: sanitize_color(raw.taskbar_hover, d.taskbar_hover),
+        taskbar_active: sanitize_color(raw.taskbar_active, d.taskbar_active),
+        startmenu_bg: sanitize_color(raw.startmenu_bg, d.startmenu_bg),
+        startmenu_fg: sanitize_color(raw.startmenu_fg, d.startmenu_fg),
+        startmenu_hover: sanitize_color(raw.startmenu_hover, d.startmenu_hover),
+        startmenu_accent: sanitize_color(raw.startmenu_accent, d.startmenu_accent),
+        startmenu_width: clamp_u64(raw.startmenu_width, 280, 1200),
+        startmenu_height: clamp_u64(raw.startmenu_height, 320, 1200),
+        font_family: if raw.font_family.trim().is_empty() { d.font_family } else { raw.font_family.trim() },
+        font_size: clamp_u64(raw.font_size, 8, 28),
+        icon_size: clamp_u64(raw.icon_size, 12, 64),
+        border_radius: clamp_u64(raw.border_radius, 0, 20),
+        wallpaper: raw.wallpaper.clone(),
+        wallpaper_mode: if is_wallpaper_mode(raw.wallpaper_mode) { raw.wallpaper_mode } else { d.wallpaper_mode },
+        desktop_bg: sanitize_color(raw.desktop_bg, d.desktop_bg),
+        filemanager_icon_size: clamp_u64(raw.filemanager_icon_size, 16, 128),
+    }
+}
+
+pub fn default_settings_path() -> str needs { std.sys.Env } {
+    let cfg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if !cfg.trim().is_empty() {
+        return std.path.join(cfg, "coustom-os/settings.json")
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.trim().is_empty() {
+        return std.path.join(home, ".config/coustom-os/settings.json")
+    }
+    ".config/coustom-os/settings.json"
+}
+
+/// Decodes a partial or full settings JSON object over defaults.
+/// Corrupt JSON falls back silently to defaults (matching `de/config.py`).
+pub fn decode_settings(raw: str) -> Settings {
+    let parsed = std.json.decode<Settings>(raw) catch {
+        std.json.Bad { .. } => return defaults(),
+    }
+    normalize(parsed)
+}
+
+pub fn load(path: str) -> Settings needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return defaults(),
+        std.Malformed { .. } => return defaults(),
+    }
+    decode_settings(text)
+}
+
+priv fn push_sep(mut out: str, first: bool) -> bool {
+    if !first {
+        out.push(",")
+    }
+    false
+}
+
+priv fn json_escape(s: str) -> str {
+    let buf = std.bytes.Bytes.new()
+    std.json.push_str_with(mut buf, s, std.json.PutStrOptions {})
+    buf.to_str() catch {
+        std.Malformed { .. } => "\"\"",
+    }
+}
+
+/// Encodes only fields that differ from defaults (compact delta JSON).
+pub fn encode_delta(s: Settings) -> str {
+    let d = defaults()
+    let out = "{"
+    let first = true
+    if s.taskbar_height != d.taskbar_height { first = push_sep(mut out, first); out.push("\"taskbar_height\":${s.taskbar_height}") }
+    if s.taskbar_bg != d.taskbar_bg { first = push_sep(mut out, first); out.push("\"taskbar_bg\":${json_escape(s.taskbar_bg)}") }
+    if s.taskbar_fg != d.taskbar_fg { first = push_sep(mut out, first); out.push("\"taskbar_fg\":${json_escape(s.taskbar_fg)}") }
+    if s.taskbar_accent != d.taskbar_accent { first = push_sep(mut out, first); out.push("\"taskbar_accent\":${json_escape(s.taskbar_accent)}") }
+    if s.taskbar_hover != d.taskbar_hover { first = push_sep(mut out, first); out.push("\"taskbar_hover\":${json_escape(s.taskbar_hover)}") }
+    if s.taskbar_active != d.taskbar_active { first = push_sep(mut out, first); out.push("\"taskbar_active\":${json_escape(s.taskbar_active)}") }
+    if s.startmenu_bg != d.startmenu_bg { first = push_sep(mut out, first); out.push("\"startmenu_bg\":${json_escape(s.startmenu_bg)}") }
+    if s.startmenu_fg != d.startmenu_fg { first = push_sep(mut out, first); out.push("\"startmenu_fg\":${json_escape(s.startmenu_fg)}") }
+    if s.startmenu_hover != d.startmenu_hover { first = push_sep(mut out, first); out.push("\"startmenu_hover\":${json_escape(s.startmenu_hover)}") }
+    if s.startmenu_accent != d.startmenu_accent { first = push_sep(mut out, first); out.push("\"startmenu_accent\":${json_escape(s.startmenu_accent)}") }
+    if s.startmenu_width != d.startmenu_width { first = push_sep(mut out, first); out.push("\"startmenu_width\":${s.startmenu_width}") }
+    if s.startmenu_height != d.startmenu_height { first = push_sep(mut out, first); out.push("\"startmenu_height\":${s.startmenu_height}") }
+    if s.font_family != d.font_family { first = push_sep(mut out, first); out.push("\"font_family\":${json_escape(s.font_family)}") }
+    if s.font_size != d.font_size { first = push_sep(mut out, first); out.push("\"font_size\":${s.font_size}") }
+    if s.icon_size != d.icon_size { first = push_sep(mut out, first); out.push("\"icon_size\":${s.icon_size}") }
+    if s.border_radius != d.border_radius { first = push_sep(mut out, first); out.push("\"border_radius\":${s.border_radius}") }
+    if s.wallpaper != d.wallpaper { first = push_sep(mut out, first); out.push("\"wallpaper\":${json_escape(s.wallpaper)}") }
+    if s.wallpaper_mode != d.wallpaper_mode { first = push_sep(mut out, first); out.push("\"wallpaper_mode\":${json_escape(s.wallpaper_mode)}") }
+    if s.desktop_bg != d.desktop_bg { first = push_sep(mut out, first); out.push("\"desktop_bg\":${json_escape(s.desktop_bg)}") }
+    if s.filemanager_icon_size != d.filemanager_icon_size { first = push_sep(mut out, first); out.push("\"filemanager_icon_size\":${s.filemanager_icon_size}") }
+    out.push("}")
+    out
+}
+
+pub fn save(path: str, s: Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.parent(path) catch {
+        NotFound { .. } => ".",
+    }
+    if !dir.is_empty() && dir != "." {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    let delta = encode_delta(normalize(s))
+    let pretty = std.json.format_pretty(delta) catch {
+        std.json.Bad { .. } => delta,
+    }
+    pretty.push("\n")
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(pretty))?
+}
+
+pub fn get_field(s: Settings, key: str) -> Option<str> {
+    if key == "taskbar_height" { return .Some("${s.taskbar_height}") }
+    if key == "taskbar_bg" { return .Some(s.taskbar_bg.clone()) }
+    if key == "taskbar_fg" { return .Some(s.taskbar_fg.clone()) }
+    if key == "taskbar_accent" { return .Some(s.taskbar_accent.clone()) }
+    if key == "taskbar_hover" { return .Some(s.taskbar_hover.clone()) }
+    if key == "taskbar_active" { return .Some(s.taskbar_active.clone()) }
+    if key == "startmenu_bg" { return .Some(s.startmenu_bg.clone()) }
+    if key == "startmenu_fg" { return .Some(s.startmenu_fg.clone()) }
+    if key == "startmenu_hover" { return .Some(s.startmenu_hover.clone()) }
+    if key == "startmenu_accent" { return .Some(s.startmenu_accent.clone()) }
+    if key == "startmenu_width" { return .Some("${s.startmenu_width}") }
+    if key == "startmenu_height" { return .Some("${s.startmenu_height}") }
+    if key == "font_family" { return .Some(s.font_family.clone()) }
+    if key == "font_size" { return .Some("${s.font_size}") }
+    if key == "icon_size" { return .Some("${s.icon_size}") }
+    if key == "border_radius" { return .Some("${s.border_radius}") }
+    if key == "wallpaper" { return .Some(s.wallpaper.clone()) }
+    if key == "wallpaper_mode" { return .Some(s.wallpaper_mode.clone()) }
+    if key == "desktop_bg" { return .Some(s.desktop_bg.clone()) }
+    if key == "filemanager_icon_size" { return .Some("${s.filemanager_icon_size}") }
+    .None
+}
+
+priv fn parse_num(raw: str) -> Option<u64> {
+    let v = std.num.parse_u64(raw.trim()) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    .Some(v)
+}
+
+pub fn set_field(mut s: Settings, key: str, value: str) -> bool {
+    if key == "taskbar_height" { let .Some(v) = parse_num(value) else { return false }; s.taskbar_height = clamp_u64(v, 24, 96); return true }
+    if key == "taskbar_bg" { if !is_hex_color(value) { return false }; s.taskbar_bg = value.clone(); return true }
+    if key == "taskbar_fg" { if !is_hex_color(value) { return false }; s.taskbar_fg = value.clone(); return true }
+    if key == "taskbar_accent" { if !is_hex_color(value) { return false }; s.taskbar_accent = value.clone(); return true }
+    if key == "taskbar_hover" { if !is_hex_color(value) { return false }; s.taskbar_hover = value.clone(); return true }
+    if key == "taskbar_active" { if !is_hex_color(value) { return false }; s.taskbar_active = value.clone(); return true }
+    if key == "startmenu_bg" { if !is_hex_color(value) { return false }; s.startmenu_bg = value.clone(); return true }
+    if key == "startmenu_fg" { if !is_hex_color(value) { return false }; s.startmenu_fg = value.clone(); return true }
+    if key == "startmenu_hover" { if !is_hex_color(value) { return false }; s.startmenu_hover = value.clone(); return true }
+    if key == "startmenu_accent" { if !is_hex_color(value) { return false }; s.startmenu_accent = value.clone(); return true }
+    if key == "startmenu_width" { let .Some(v) = parse_num(value) else { return false }; s.startmenu_width = clamp_u64(v, 280, 1200); return true }
+    if key == "startmenu_height" { let .Some(v) = parse_num(value) else { return false }; s.startmenu_height = clamp_u64(v, 320, 1200); return true }
+    if key == "font_family" { if value.trim().is_empty() { return false }; s.font_family = value.trim(); return true }
+    if key == "font_size" { let .Some(v) = parse_num(value) else { return false }; s.font_size = clamp_u64(v, 8, 28); return true }
+    if key == "icon_size" { let .Some(v) = parse_num(value) else { return false }; s.icon_size = clamp_u64(v, 12, 64); return true }
+    if key == "border_radius" { let .Some(v) = parse_num(value) else { return false }; s.border_radius = clamp_u64(v, 0, 20); return true }
+    if key == "wallpaper" { s.wallpaper = value.clone(); return true }
+    if key == "wallpaper_mode" { if !is_wallpaper_mode(value) { return false }; s.wallpaper_mode = value.clone(); return true }
+    if key == "desktop_bg" { if !is_hex_color(value) { return false }; s.desktop_bg = value.clone(); return true }
+    if key == "filemanager_icon_size" { let .Some(v) = parse_num(value) else { return false }; s.filemanager_icon_size = clamp_u64(v, 16, 128); return true }
+    false
+}
+
+/// Reads all bytes from stdin as UTF-8 text.
+priv fn read_stdin_text() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let got = std.sys.Stdio.read_in(mut buf)?
+        if got == 0 {
+            break
+        }
+    }
+    buf.to_str()?
+}
+
+/// Exit status: 0 on success, 1 on I/O/validation failure, 2 on bad arguments.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let path_override = ""
+    let rest: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args.get_cloned(i) ?? ""
+        if arg == "--path" {
+            if i + 1 >= args.len() {
+                std.sys.Stdio.eprintln(USAGE.trim())
+                return 2
+            }
+            path_override = args.get_cloned(i + 1) ?? ""
+            i += 2
+        } else if arg == "--json" {
+            i += 1
+        } else {
+            rest.push(arg)
+            i += 1
+        }
+    }
+
+    let path = if path_override.is_empty() { default_settings_path() } else { path_override }
+    let cmd = rest.get_cloned(0) ?? ""
+
+    if cmd.is_empty() {
+        let s = load(path)
+        return try {
+            std.sys.Stdio.write_out("${std.json.encode(s)}\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+
+    if cmd == "get" && rest.len() == 2 {
+        let key = rest.get_cloned(1) ?? ""
+        let s = load(path)
+        let .Some(val) = get_field(s, key) else {
+            std.sys.Stdio.eprintln("unknown setting key: ${key}")
+            return 2
+        }
+        return try {
+            std.sys.Stdio.write_out("${val}\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+
+    if cmd == "set" && rest.len() == 3 {
+        let key = rest.get_cloned(1) ?? ""
+        let value = rest.get_cloned(2) ?? ""
+        let s = load(path)
+        if !set_field(mut s, key, value) {
+            std.sys.Stdio.eprintln("invalid key or value: ${key}=${value}")
+            return 2
+        }
+        try {
+            save(path, s)?
+            0
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("failed to save settings: ${kind.message()}")
+                1
+            },
+        }
+    } else if cmd == "save-json" && rest.len() == 1 {
+        let raw = read_stdin_text() catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("failed to read stdin: ${kind.message()}")
+                return 1
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("invalid UTF-8 on stdin")
+                return 2
+            },
+        }
+        let parsed = std.json.decode<Settings>(raw) catch {
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("invalid settings JSON")
+                return 2
+            },
+        }
+        try {
+            save(path, parsed)?
+            0
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("failed to save settings: ${kind.message()}")
+                1
+            },
+        }
+    } else if cmd == "reset" && rest.len() == 1 {
+        try {
+            save(path, defaults())?
+            0
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("failed to reset settings: ${kind.message()}")
+                1
+            },
+        }
+    } else {
+        std.sys.Stdio.eprintln(USAGE.trim())
+        2
+    }
+}

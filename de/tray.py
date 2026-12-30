@@ -177,9 +177,45 @@ def query_volume(timeout: float = 2.0) -> VolumeStatus:
     return VolumeStatus(available=False, detail=last_err)
 
 
+def _volume_from_dict(data: dict) -> VolumeStatus:
+    return VolumeStatus(
+        available=bool(data.get("available", False)),
+        percent=max(0, min(100, int(data.get("percent", 0)))),
+        muted=bool(data.get("muted", False)),
+        control=str(data.get("control") or "Master"),
+        has_switch=bool(data.get("has_switch", True)),
+        detail=str(data.get("detail") or ""),
+    )
+
+
+def _network_from_dict(data: dict) -> NetworkStatus:
+    return NetworkStatus(
+        available=bool(data.get("available", False)),
+        connected=bool(data.get("connected", False)),
+        conn_type=str(data.get("conn_type") or ""),
+        device=str(data.get("device") or ""),
+        connection=str(data.get("connection") or ""),
+        wifi_available=bool(data.get("wifi_available", False)),
+        wifi_enabled=bool(data.get("wifi_enabled", False)),
+        detail=str(data.get("detail") or ""),
+    )
+
+
 def set_volume(percent: int, control: str = "Master", timeout: float = 2.0) -> VolumeStatus:
-    """Set ALSA playback volume percentage via amixer."""
+    """Set ALSA playback volume percentage via Blood ``coustom-status`` (fallback: amixer)."""
     clamped = max(0, min(100, int(percent)))
+    exe = shutil.which("coustom-status")
+    if exe:
+        try:
+            raw = subprocess.check_output(
+                [exe, "volume-set", str(clamped), "--control", control, "--json"],
+                text=True, stderr=subprocess.DEVNULL, timeout=max(2.5, timeout + 0.5),
+            )
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return _volume_from_dict(data)
+        except Exception:
+            pass
     ok, stdout, _ = _run_cmd(["amixer", "sset", control, f"{clamped}%"], timeout=timeout)
     if ok:
         parsed = parse_amixer_output(stdout, control=control)
@@ -189,7 +225,19 @@ def set_volume(percent: int, control: str = "Master", timeout: float = 2.0) -> V
 
 
 def toggle_mute(control: str = "Master", timeout: float = 2.0) -> VolumeStatus:
-    """Toggle ALSA mute switch via amixer."""
+    """Toggle ALSA mute switch via Blood ``coustom-status`` (fallback: amixer)."""
+    exe = shutil.which("coustom-status")
+    if exe:
+        try:
+            raw = subprocess.check_output(
+                [exe, "volume-toggle", "--control", control, "--json"],
+                text=True, stderr=subprocess.DEVNULL, timeout=max(2.5, timeout + 0.5),
+            )
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return _volume_from_dict(data)
+        except Exception:
+            pass
     ok, stdout, _ = _run_cmd(["amixer", "sset", control, "toggle"], timeout=timeout)
     if ok:
         parsed = parse_amixer_output(stdout, control=control)
@@ -304,8 +352,20 @@ def query_network_status(timeout: float = _SUBPROCESS_TIMEOUT) -> NetworkStatus:
 
 
 def set_wifi_enabled(enabled: bool, timeout: float = 3.0) -> NetworkStatus:
-    """Toggle Wi-Fi radio via nmcli and return updated status."""
+    """Toggle Wi-Fi radio via Blood ``coustom-status`` (fallback: nmcli)."""
     state = "on" if enabled else "off"
+    exe = shutil.which("coustom-status")
+    if exe:
+        try:
+            raw = subprocess.check_output(
+                [exe, "wifi", state, "--json"],
+                text=True, stderr=subprocess.DEVNULL, timeout=max(3.5, timeout + 0.5),
+            )
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return _network_from_dict(data)
+        except Exception:
+            pass
     _run_cmd(["nmcli", "radio", "wifi", state], timeout=timeout)
     return query_network_status(timeout=timeout)
 

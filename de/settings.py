@@ -150,8 +150,35 @@ class DisplayTab(QWidget):
         layout.addStretch()
 
     def _populate_resolutions(self):
-        """Read available resolutions from xrandr."""
+        """Read available resolutions via Blood ``coustom-display`` (fallback: xrandr)."""
         self.res_combo.clear()
+        exe = shutil.which("coustom-display")
+        if exe:
+            try:
+                raw = subprocess.check_output([exe, "--json"], text=True, stderr=subprocess.DEVNULL, timeout=3.0)
+                info = json.loads(raw)
+                if isinstance(info, dict) and info.get("available"):
+                    primary = info.get("primary_output")
+                    target_modes = []
+                    for out in info.get("outputs") or []:
+                        if out.get("name") == primary and out.get("connected"):
+                            target_modes = out.get("modes") or []
+                            break
+                    if not target_modes:
+                        for out in info.get("outputs") or []:
+                            if out.get("connected") and out.get("modes"):
+                                target_modes = out.get("modes") or []
+                                break
+                    for m in target_modes:
+                        mode = str(m.get("mode") or "")
+                        if not mode:
+                            continue
+                        label = f"{mode}  ← current" if m.get("current") else mode
+                        self.res_combo.addItem(label, mode)
+                    if self.res_combo.count() > 0:
+                        return
+            except Exception:
+                pass
         try:
             output = subprocess.check_output(["xrandr"], text=True, stderr=subprocess.DEVNULL)
             for line in output.splitlines():
@@ -168,6 +195,16 @@ class DisplayTab(QWidget):
         mode = self.res_combo.currentData()
         if not mode:
             return
+        exe = shutil.which("coustom-display")
+        if exe:
+            try:
+                proc = subprocess.run([exe, "set", str(mode)], capture_output=True, text=True, timeout=3.0, check=False)
+                if proc.returncode == 0:
+                    return
+                QMessageBox.warning(self, "Display Error", (proc.stderr or proc.stdout).strip() or "Failed to set resolution.")
+                return
+            except Exception:
+                pass
         try:
             subprocess.check_call(["xrandr", "--output", self._primary_output(), "--mode", mode])
         except Exception as e:
@@ -235,6 +272,28 @@ class NetworkTab(QWidget):
 
     def _refresh_connections(self):
         self.conn_list.clear()
+        exe = shutil.which("coustom-status")
+        if exe:
+            try:
+                raw = subprocess.check_output(
+                    [exe, "connections", "--json"],
+                    text=True, stderr=subprocess.DEVNULL, timeout=3.0,
+                )
+                conns = json.loads(raw)
+                if isinstance(conns, list):
+                    for c in conns:
+                        if not isinstance(c, dict):
+                            continue
+                        name = str(c.get("name") or "")
+                        ctype = str(c.get("conn_type") or "")
+                        device = str(c.get("device") or "")
+                        item = QListWidgetItem(f"{name}  ({ctype})  [{device or 'disconnected'}]")
+                        item.setIcon(make_status_dot_icon(active=bool(c.get("active"))))
+                        item.setData(Qt.ItemDataRole.UserRole, name)
+                        self.conn_list.addItem(item)
+                    return
+            except Exception:
+                pass
         try:
             output = subprocess.check_output(
                 ["nmcli", "-t", "-f", "NAME,TYPE,DEVICE,STATE", "connection", "show"],
@@ -285,21 +344,45 @@ class NetworkTab(QWidget):
 
     def _connect(self):
         name = self._selected_name()
-        if name:
+        if not name:
+            return
+        exe = shutil.which("coustom-status")
+        if exe:
             try:
-                subprocess.check_call(["nmcli", "connection", "up", name])
-                self._refresh_connections()
-            except Exception as e:
-                QMessageBox.warning(self, "Connection Error", str(e))
+                proc = subprocess.run([exe, "connect", name], capture_output=True, text=True, timeout=5.0, check=False)
+                if proc.returncode == 0:
+                    self._refresh_connections()
+                    return
+                QMessageBox.warning(self, "Connection Error", (proc.stderr or proc.stdout).strip() or "Connect failed.")
+                return
+            except Exception:
+                pass
+        try:
+            subprocess.check_call(["nmcli", "connection", "up", name])
+            self._refresh_connections()
+        except Exception as e:
+            QMessageBox.warning(self, "Connection Error", str(e))
 
     def _disconnect(self):
         name = self._selected_name()
-        if name:
+        if not name:
+            return
+        exe = shutil.which("coustom-status")
+        if exe:
             try:
-                subprocess.check_call(["nmcli", "connection", "down", name])
-                self._refresh_connections()
-            except Exception as e:
-                QMessageBox.warning(self, "Disconnect Error", str(e))
+                proc = subprocess.run([exe, "disconnect", name], capture_output=True, text=True, timeout=5.0, check=False)
+                if proc.returncode == 0:
+                    self._refresh_connections()
+                    return
+                QMessageBox.warning(self, "Disconnect Error", (proc.stderr or proc.stdout).strip() or "Disconnect failed.")
+                return
+            except Exception:
+                pass
+        try:
+            subprocess.check_call(["nmcli", "connection", "down", name])
+            self._refresh_connections()
+        except Exception as e:
+            QMessageBox.warning(self, "Disconnect Error", str(e))
 
 
 # ===========================================================================

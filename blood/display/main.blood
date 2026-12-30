@@ -1,0 +1,302 @@
+/// `coustom-display`: query and set screen resolutions via `xrandr`.
+namespace display
+
+priv const USAGE: str = "usage: coustom-display [--json | set MODE [--output NAME]]\n"
+priv const TIMEOUT_NS: u64 = 2500000000
+
+@derive(std.Json)
+pub struct ModeInfo {
+    pub mode: str,
+    pub current: bool,
+    pub preferred: bool,
+}
+
+@derive(std.Json)
+pub struct OutputInfo {
+    pub name: str,
+    pub connected: bool,
+    pub primary: bool,
+    pub modes: Vec<ModeInfo>,
+}
+
+@derive(std.Json)
+pub struct DisplayInfo {
+    pub available: bool,
+    pub primary_output: str,
+    pub outputs: Vec<OutputInfo>,
+    pub detail: str,
+}
+
+/// Validates a `WIDTHxHEIGHT` resolution token (ASCII digits only).
+pub fn is_valid_mode(mode: str) -> bool {
+    let x_pos = mode.find("x") catch {
+        NotFound { .. } => return false,
+    }
+    if x_pos == 0 || x_pos + 1 >= mode.len() {
+        return false
+    }
+    for i in 0..x_pos {
+        if !std.text.is_ascii_digit(mode.byte(i)) {
+            return false
+        }
+    }
+    for i in (x_pos + 1)..mode.len() {
+        if !std.text.is_ascii_digit(mode.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_valid_output_name(name: str) -> bool {
+    if name.is_empty() {
+        return false
+    }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = std.text.is_ascii_alnum(b) || b == 45 || b == 95 || b == 46
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+priv fn first_token(line: str) -> str {
+    let parts = line.trim().split(" ")
+    parts.get_cloned(0) ?? ""
+}
+
+/// Parses `xrandr` stdout into structured outputs and modes.
+pub fn parse_xrandr(output: str) -> DisplayInfo {
+    let outputs: Vec<OutputInfo> = []
+    let cur_name = ""
+    let cur_connected = false
+    let cur_primary = false
+    let cur_modes: Vec<ModeInfo> = []
+    let have_cur = false
+
+    for raw in output.lines() {
+        if raw.trim().is_empty() || raw.starts_with("Screen ") {
+            continue
+        }
+        let indented = raw.starts_with(" ") || raw.starts_with("\t")
+        if !indented {
+            if have_cur {
+                outputs.push(OutputInfo {
+                    name: cur_name,
+                    connected: cur_connected,
+                    primary: cur_primary,
+                    modes: cur_modes,
+                })
+                cur_modes = []
+            }
+            let trimmed = raw.trim()
+            let name = first_token(trimmed)
+            cur_name = name
+            cur_connected = trimmed.contains(" connected")
+            cur_primary = trimmed.contains(" primary ")
+            have_cur = !cur_name.is_empty()
+            continue
+        }
+        if have_cur && cur_connected {
+            let trimmed = raw.trim()
+            let token = first_token(trimmed)
+            if is_valid_mode(token) {
+                let current = trimmed.contains("*")
+                let preferred = trimmed.contains("+")
+                cur_modes.push(ModeInfo {
+                    mode: token,
+                    current: current,
+                    preferred: preferred,
+                })
+            }
+        }
+    }
+    if have_cur {
+        outputs.push(OutputInfo {
+            name: cur_name,
+            connected: cur_connected,
+            primary: cur_primary,
+            modes: cur_modes,
+        })
+    }
+
+    let primary_out = ""
+    for i in 0..outputs.len() {
+        if outputs.get_view(i) is .Some(o) {
+            if o.connected && o.primary {
+                primary_out = o.name.clone()
+                break
+            }
+        }
+    }
+    if primary_out.is_empty() {
+        for i in 0..outputs.len() {
+            if outputs.get_view(i) is .Some(o) {
+                if o.connected {
+                    primary_out = o.name.clone()
+                    break
+                }
+            }
+        }
+    }
+    if primary_out.is_empty() {
+        primary_out = "default"
+    }
+
+    DisplayInfo {
+        available: true,
+        primary_output: primary_out,
+        outputs: outputs,
+        detail: "",
+    }
+}
+
+priv fn unavailable(detail: str) -> DisplayInfo {
+    DisplayInfo {
+        available: false,
+        primary_output: "default",
+        outputs: [],
+        detail: detail.clone(),
+    }
+}
+
+pub fn collect() -> DisplayInfo needs { std.sys.Process } {
+    let cmd = std.sys.command("xrandr")
+    std.sys.timeout(mut cmd, TIMEOUT_NS)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => match kind {
+            .NotFound => return unavailable("xrandr not installed"),
+            .TimedOut => return unavailable("xrandr timed out"),
+            _ => return unavailable(kind.message()),
+        },
+    }
+    if out.timed_out {
+        return unavailable("xrandr timed out")
+    }
+    match out.status {
+        .Code { code } => {
+            if code == 0 {
+                parse_xrandr(out.stdout)
+            } else {
+                let err = out.stderr.trim()
+                unavailable(if err.is_empty() { "xrandr failed" } else { err })
+            }
+        },
+        _ => unavailable("xrandr terminated unexpectedly"),
+    }
+}
+
+priv fn apply_mode(output_name: str, mode: str) -> Option<str> needs { std.sys.Process } {
+    if !is_valid_mode(mode) {
+        return .Some("invalid mode: ${mode}")
+    }
+    let target = output_name.clone()
+    if target.is_empty() {
+        let info = collect()
+        if !info.available {
+            return .Some(info.detail)
+        }
+        target = info.primary_output
+    }
+    if !is_valid_output_name(target) {
+        return .Some("invalid output name: ${target}")
+    }
+
+    let cmd = std.sys.command("xrandr")
+    std.sys.arg(mut cmd, "--output")
+    std.sys.arg(mut cmd, target)
+    std.sys.arg(mut cmd, "--mode")
+    std.sys.arg(mut cmd, mode)
+    std.sys.timeout(mut cmd, TIMEOUT_NS)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => return .Some("xrandr failed: ${kind.message()}"),
+    }
+    if out.timed_out {
+        return .Some("xrandr timed out")
+    }
+    match out.status {
+        .Code { code } => {
+            if code == 0 {
+                .None
+            } else {
+                let err = out.stderr.trim()
+                .Some(if err.is_empty() { "xrandr exited with code ${code}" } else { err })
+            }
+        },
+        _ => .Some("xrandr terminated unexpectedly"),
+    }
+}
+
+priv fn render_text(info: DisplayInfo) -> str {
+    if !info.available {
+        return "Display: unavailable (${info.detail})\n"
+    }
+    let out = "Primary: ${info.primary_output}\n"
+    for i in 0..info.outputs.len() {
+        if info.outputs.get_view(i) is .Some(o) {
+            if !o.connected {
+                continue
+            }
+            out.push("Output: ${o.name}\n")
+            for j in 0..o.modes.len() {
+                if o.modes.get_view(j) is .Some(m) {
+                    let marker = if m.current { " *" } else { "" }
+                    out.push("  ${m.mode}${marker}\n")
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Exit status: 0 on success, 1 on command/stdout error, 2 on bad arguments.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let args = std.os.args()
+    let json = false
+    let pos: Vec<str> = []
+    let out_opt = ""
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args.get_cloned(i) ?? ""
+        if arg == "--json" {
+            json = true
+            i += 1
+        } else if arg == "--output" {
+            if i + 1 >= args.len() {
+                std.sys.Stdio.eprintln(USAGE.trim())
+                return 2
+            }
+            out_opt = args.get_cloned(i + 1) ?? ""
+            i += 2
+        } else {
+            pos.push(arg)
+            i += 1
+        }
+    }
+
+    if pos.is_empty() {
+        let info = collect()
+        let txt = if json { "${std.json.encode(info)}\n" } else { render_text(info) }
+        return try {
+            std.sys.Stdio.write_out(txt)?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+
+    let sub = pos.get_cloned(0) ?? ""
+    if sub == "set" && pos.len() == 2 {
+        let mode = pos.get_cloned(1) ?? ""
+        if apply_mode(out_opt, mode) is .Some(err) {
+            std.sys.Stdio.eprintln(err)
+            return 1
+        }
+        return 0
+    }
+
+    std.sys.Stdio.eprintln(USAGE.trim())
+    2
+}

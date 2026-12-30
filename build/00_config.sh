@@ -37,7 +37,7 @@ export INSTALLER_PACKAGES="parted dosfstools squashfs-tools grub-pc-bin grub-efi
 
 # --- Blood toolchain (WITH_BLOOD=0 to leave it out) ---
 # Pre-alpha upstream: the version and archive hash are pinned on purpose.
-# The toolchain needs x86-64-v3 (Haswell/Zen); coustom-info, coustom-apps, and coustom-status are built generic.
+# The toolchain needs x86-64-v3 (Haswell/Zen); all shipped Blood helpers are built generic.
 export WITH_BLOOD="${WITH_BLOOD:-1}"
 export BLOOD_VERSION="0.0.26"
 export BLOOD_SHA256="48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6"

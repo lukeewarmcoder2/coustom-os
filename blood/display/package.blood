@@ -1,0 +1,5 @@
+Package {
+    name: "display"
+    version: "0.1.0"
+    entry: "display.main"
+}

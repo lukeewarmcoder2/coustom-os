@@ -61,3 +61,14 @@ test "missing battery returns not present" {
         assert b.percent == 0
     }
 }
+
+test "parses nmcli saved connections" {
+    let raw = "Home\\:5G:802-11-wireless:wlan0:activated\nOffice:802-3-ethernet::\n"
+    let conns = parse_nmcli_connections(raw)
+    assert conns.len() == 2
+    assert conns[0].name == "Home:5G"
+    assert conns[0].active
+    assert conns[0].device == "wlan0"
+    assert conns[1].name == "Office"
+    assert !conns[1].active
+}

@@ -9,6 +9,8 @@ constants.  User overrides are read/written to
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -71,18 +73,54 @@ class Settings:
     # -- persistence --------------------------------------------------------
 
     def load(self):
-        """Load settings from disk, merging with defaults."""
+        """Load settings via Blood ``coustom-config`` (fallback: Python JSON)."""
         self._data = dict(DEFAULTS)
+        exe = shutil.which("coustom-config")
+        if exe:
+            try:
+                raw = subprocess.check_output(
+                    [exe, "--path", str(SETTINGS_FILE), "--json"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=1.5,
+                )
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    self._data.update({k: v for k, v in parsed.items() if k in DEFAULTS})
+                    return
+            except Exception:
+                pass
+
         if SETTINGS_FILE.is_file():
             try:
                 with open(SETTINGS_FILE, "r") as f:
                     user = json.load(f)
-                self._data.update(user)
+                if isinstance(user, dict):
+                    self._data.update(user)
             except (json.JSONDecodeError, OSError):
                 pass  # Corrupt file — fall back to defaults silently.
 
     def save(self):
-        """Persist only the values that differ from defaults."""
+        """Persist only changed values (atomically via Blood ``coustom-config``)."""
+        exe = shutil.which("coustom-config")
+        if exe:
+            try:
+                payload = json.dumps(
+                    {k: self._data.get(k, DEFAULTS[k]) for k in DEFAULTS}
+                )
+                proc = subprocess.run(
+                    [exe, "--path", str(SETTINGS_FILE), "save-json"],
+                    input=payload,
+                    text=True,
+                    capture_output=True,
+                    timeout=2.0,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    return
+            except Exception:
+                pass
+
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         delta = {k: v for k, v in self._data.items() if DEFAULTS.get(k) != v}
         with open(SETTINGS_FILE, "w") as f:

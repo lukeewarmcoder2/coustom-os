@@ -17,6 +17,8 @@ BLOOD_TOOLS=(
     "sysinfo:sysinfo.main:coustom-info"
     "apps:apps.main:coustom-apps"
     "status:status.main:coustom-status"
+    "config:config.main:coustom-config"
+    "display:display.main:coustom-display"
 )
 
 # Always strip first so a cached rootfs cannot keep a stale toolchain or tool.
