@@ -8,24 +8,24 @@ BdsDxe: starting Boot0002 "UEFI QEMU DVD-ROM QM00003 " from PciRoot(0x0)/Pci(0x1
 @@PROBE_START
 de_running=yes
 mem_total_mib=954
-mem_used_mib=283
+mem_used_mib=280
 failed_units=0
 --- failed units
 --- boot time
-Startup finished in 6.868s (kernel) + 2.614s (userspace) = 9.482s 
-graphical.target reached after 2.511s in userspace.
+Startup finished in 4.715s (kernel) + 2.081s (userspace) = 6.797s 
+graphical.target reached after 2.001s in userspace.
 --- top RSS (KiB)
-80096 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.ptuH27ulwM
-65520 python3 /opt/coustom-os/de/session.py
-20732 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
-19656 /usr/sbin/NetworkManager --no-daemon
-11976 /sbin/init
-10728 /lib/systemd/systemd --user
- 8416 /lib/systemd/systemd-journald
- 8084 /lib/systemd/systemd-logind
- 6072 /lib/systemd/systemd-udevd
- 6000 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
- 4416 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
- 4268 ps -eo rss=,args= --sort=-rss
+77992 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.YSahE5xhKf
+66324 python3 /opt/coustom-os/de/session.py
+20712 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
+19960 /usr/sbin/NetworkManager --no-daemon
+12108 /sbin/init
+10740 /lib/systemd/systemd --user
+ 8464 /lib/systemd/systemd-journald
+ 7980 /lib/systemd/systemd-logind
+ 6272 /lib/systemd/systemd-udevd
+ 6056 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
+ 4400 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+ 4288 ps -eo rss=,args= --sort=-rss
 --- errors
 @@PROBE_END
