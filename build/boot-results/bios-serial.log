@@ -1,24 +1,24 @@
 @@PROBE_START
 de_running=yes
 mem_total_mib=960
-mem_used_mib=281
+mem_used_mib=286
 failed_units=0
 --- failed units
 --- boot time
-Startup finished in 4.322s (kernel) + 2.070s (userspace) = 6.392s 
-graphical.target reached after 1.982s in userspace.
+Startup finished in 3.329s (kernel) + 1.773s (userspace) = 5.103s 
+graphical.target reached after 1.708s in userspace.
 --- top RSS (KiB)
-77860 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.p13EntQ9G0
-65100 python3 /opt/coustom-os/de/session.py
-22040 /usr/sbin/NetworkManager --no-daemon
-20876 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
-12064 /sbin/init
-10660 /lib/systemd/systemd --user
- 8560 /lib/systemd/systemd-journald
- 8040 /lib/systemd/systemd-logind
- 6072 /lib/systemd/systemd-udevd
- 6032 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
- 4388 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
- 4268 ps -eo rss=,args= --sort=-rss
+86896 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.bk3XWEarpG
+44976 /usr/local/bin/coustom-shell
+20880 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
+19800 /usr/sbin/NetworkManager --no-daemon
+12036 /sbin/init
+10652 /lib/systemd/systemd --user
+ 8540 /lib/systemd/systemd-journald
+ 8084 /lib/systemd/systemd-logind
+ 6068 /lib/systemd/systemd-udevd
+ 5972 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
+ 4396 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+ 4276 ps -eo rss=,args= --sort=-rss
 --- errors
 @@PROBE_END
