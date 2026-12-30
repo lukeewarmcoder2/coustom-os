@@ -1,0 +1,119 @@
+/// `coustom-info`: print OS, kernel, CPU, memory, load and uptime from procfs.
+namespace sysinfo
+
+priv const USAGE: str = "usage: coustom-info [--json]\n"
+
+/// One snapshot of the machine. Sizes are MiB.
+@derive(std.Json)
+pub struct Info {
+    pub os: str,
+    pub kernel: str,
+    pub cpu: str,
+    pub cpu_threads: u64,
+    pub mem_total_mib: u64,
+    pub mem_used_mib: u64,
+    pub load_1m: str,
+    pub uptime_s: u64,
+}
+
+/// First line of `text` that starts with `prefix`, without the prefix.
+priv fn field(text: str, prefix: str) -> Option<str> {
+    for line in text.lines() {
+        if line.starts_with(prefix) {
+            return .Some(line.replace(prefix, "").trim())
+        }
+    }
+    .None
+}
+
+/// Text before the first `sep`, or all of `text`.
+priv fn head(text: str, sep: str) -> str {
+    let parts = text.trim().split(sep)
+    parts.get_cloned(0) ?? ""
+}
+
+/// Reads a file, or "" when it is missing or not UTF-8.
+priv fn slurp(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+/// A `/proc/meminfo` entry in MiB, 0 when absent or unparsable.
+priv fn mem_mib(meminfo: str, key: str) -> u64 {
+    let raw = field(meminfo, key) ?? "0"
+    let kib = std.num.parse_u64(head(raw, " ")) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+    kib / 1024
+}
+
+priv fn cpu_threads(cpuinfo: str) -> u64 {
+    let n: u64 = 0
+    for line in cpuinfo.lines() {
+        if line.starts_with("processor") {
+            n += 1
+        }
+    }
+    n
+}
+
+priv fn cpu_model(cpuinfo: str) -> str {
+    let line = field(cpuinfo, "model name") ?? ": unknown"
+    line.replace(":", "").trim()
+}
+
+priv fn os_name(release: str) -> str {
+    let raw = field(release, "PRETTY_NAME=") ?? "unknown"
+    raw.replace("\"", "")
+}
+
+priv fn uptime_seconds(uptime: str) -> u64 {
+    std.num.parse_u64(head(uptime, ".")) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+/// Gathers a snapshot. Missing files yield empty or zero fields.
+pub fn collect() -> Info needs { std.sys.Fs } {
+    let meminfo = slurp("/proc/meminfo")
+    let cpuinfo = slurp("/proc/cpuinfo")
+    let total = mem_mib(meminfo, "MemTotal:")
+    let available = mem_mib(meminfo, "MemAvailable:")
+    let used = if total > available { total - available } else { 0 }
+    Info {
+        os: os_name(slurp("/etc/os-release")),
+        kernel: slurp("/proc/sys/kernel/osrelease").trim(),
+        cpu: cpu_model(cpuinfo),
+        cpu_threads: cpu_threads(cpuinfo),
+        mem_total_mib: total,
+        mem_used_mib: used,
+        load_1m: head(slurp("/proc/loadavg"), " "),
+        uptime_s: uptime_seconds(slurp("/proc/uptime")),
+    }
+}
+
+/// Human-readable report, one field per line.
+pub fn render(info: Info) -> str {
+    let hours = info.uptime_s / 3600
+    let minutes = info.uptime_s % 3600 / 60
+    "OS:      ${info.os}\nKernel:  ${info.kernel}\nCPU:     ${info.cpu} (${info.cpu_threads} threads)\nMemory:  ${info.mem_used_mib} / ${info.mem_total_mib} MiB\nLoad:    ${info.load_1m}\nUptime:  ${hours}h ${minutes}m\n"
+}
+
+/// Exit status: 0 on success, 1 if stdout fails, 2 on bad arguments.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let json = args.len() == 1 && args[0] == "--json"
+    if args.len() > 0 && !json {
+        std.sys.Stdio.eprintln(USAGE.trim())
+        return 2
+    }
+    let info = collect()
+    let out = if json { "${std.json.encode(info)}\n" } else { render(info) }
+    try {
+        std.sys.Stdio.write_out(out)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Stage 2 — Install kernel, init system, display stack, and Python DE deps
+# inside the rootfs via chroot.
+# Ref: coustom-os-knowledge.txt §2 "OS Architecture Stack"
+
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/00_config.sh"
+
+require_root
+require_cmd chroot
+
+INNER_SCRIPT="/tmp/.chroot_inner.sh"
+
+cleanup() {
+    local ec=$?
+    log INFO "Tearing down chroot mounts..."
+    for mnt in dev/pts dev proc sys; do
+        mountpoint -q "${ROOTFS_DIR}/${mnt}" 2>/dev/null && umount -lf "${ROOTFS_DIR}/${mnt}" || true
+    done
+    exit "${ec}"
+}
+trap cleanup EXIT
+
+log INFO "Mounting virtual filesystems into chroot..."
+# Private /dev: package scripts chown/chgrp device nodes, so binding the
+# host's /dev would let them change permissions on the build machine.
+mount -t tmpfs -o mode=0755,nosuid tmpfs "${ROOTFS_DIR}/dev"
+for node in "null 1 3" "zero 1 5" "full 1 7" "random 1 8" "urandom 1 9" "tty 5 0"; do
+    read -r dev major minor <<<"${node}"
+    mknod -m 666 "${ROOTFS_DIR}/dev/${dev}" c "${major}" "${minor}"
+done
+mkdir "${ROOTFS_DIR}/dev/pts" "${ROOTFS_DIR}/dev/shm"
+mount -t devpts -o newinstance,ptmxmode=0666,mode=0620,gid=5 devpts "${ROOTFS_DIR}/dev/pts"
+ln -s pts/ptmx "${ROOTFS_DIR}/dev/ptmx"
+ln -s /proc/self/fd "${ROOTFS_DIR}/dev/fd"
+ln -s /proc/self/fd/0 "${ROOTFS_DIR}/dev/stdin"
+ln -s /proc/self/fd/1 "${ROOTFS_DIR}/dev/stdout"
+ln -s /proc/self/fd/2 "${ROOTFS_DIR}/dev/stderr"
+mount -t proc proc "${ROOTFS_DIR}/proc"
+mount -t sysfs sysfs "${ROOTFS_DIR}/sys"
+cp /etc/resolv.conf "${ROOTFS_DIR}/etc/resolv.conf"
+
+# firmware-* lives outside "main"; set sources here so old rootfs trees get it too.
+echo "deb ${DEBIAN_MIRROR} ${DEBIAN_RELEASE} main non-free-firmware" \
+    > "${ROOTFS_DIR}/etc/apt/sources.list"
+
+# Written as its own file inside the rootfs (not piped) so quoting stays
+# sane and the inner script is independently testable via chroot by hand.
+cat > "${ROOTFS_DIR}${INNER_SCRIPT}" <<'CHROOT_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+# Don't inherit the host PATH: Arch-based hosts omit Debian's sbin dirs.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+apt-get update
+# Word splitting of $* is intended: each argument is a package name.
+apt-get install -y --no-install-recommends "$@"
+
+# Placeholder credentials: MUST be replaced before any real image ships.
+groupadd -f netdev
+id coustom >/dev/null 2>&1 || useradd -m -s /bin/bash coustom
+usermod -aG sudo,audio,video,netdev coustom
+echo "coustom:coustom" | chpasswd
+
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/override.conf <<'EOC'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin coustom --noclear %I $TERM
+EOC
+
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+CHROOT_EOF
+
+chmod +x "${ROOTFS_DIR}${INNER_SCRIPT}"
+
+log INFO "Entering chroot to install kernel, init, display stack, and Python DE deps..."
+read -ra PACKAGES <<<"${BASE_PACKAGES} ${FIRMWARE_PACKAGES} ${DISPLAY_PACKAGES} ${PYTHON_PACKAGES} ${APP_PACKAGES}"
+if [[ $WITH_BLOOD == 1 ]]; then
+    read -ra EXTRA <<<"${BLOOD_PACKAGES}"
+    PACKAGES+=("${EXTRA[@]}")
+fi
+chroot "${ROOTFS_DIR}" "${INNER_SCRIPT}" "${PACKAGES[@]}" 2>&1 | tee -a "${LOG_DIR}/chroot_setup.log"
+
+rm -f "${ROOTFS_DIR}${INNER_SCRIPT}"
+
+# -----------------------------------------------------------------------
+# Phase 2 — Install the Coustom OS Desktop Environment into the rootfs
+# -----------------------------------------------------------------------
+DE_SRC="${SCRIPT_DIR}/../de"
+DE_DEST="${ROOTFS_DIR}/opt/coustom-os/de"
+
+if [[ -d "${DE_SRC}" ]]; then
+    log INFO "Installing Coustom OS DE into rootfs at /opt/coustom-os/de ..."
+
+    # Copy DE source files
+    mkdir -p "${DE_DEST}"
+    cp -a "${DE_SRC}/"* "${DE_DEST}/"
+    chown -R root:root "${DE_DEST}"
+
+    # Install .desktop entries so the DE's apps appear in the start menu
+    mkdir -p "${ROOTFS_DIR}/usr/share/applications"
+    for df in "${DE_DEST}"/*.desktop; do
+        [[ -f "$df" ]] && cp "$df" "${ROOTFS_DIR}/usr/share/applications/"
+    done
+
+    # Openbox autostart — launches the DE session on login
+    AUTOSTART_DIR="${ROOTFS_DIR}/home/coustom/.config/openbox"
+    mkdir -p "${AUTOSTART_DIR}"
+    cat > "${AUTOSTART_DIR}/autostart" <<'AUTOSTART_EOF'
+# Coustom OS Desktop Environment
+python3 /opt/coustom-os/de/session.py &
+AUTOSTART_EOF
+
+    # .xinitrc — start Openbox (which then runs autostart above)
+    cat > "${ROOTFS_DIR}/home/coustom/.xinitrc" <<'XINITRC_EOF'
+exec openbox-session
+XINITRC_EOF
+
+    # .bash_profile — auto-start X on tty1 login (no display manager needed)
+    cat > "${ROOTFS_DIR}/home/coustom/.bash_profile" <<'BASH_PROFILE_EOF'
+# Auto-start the graphical session on tty1
+[[ -z ${DISPLAY:-} && $(tty) == /dev/tty1 ]] && exec startx
+BASH_PROFILE_EOF
+
+    # Fix ownership for everything we just created in the user's home
+    chroot "${ROOTFS_DIR}" chown -R coustom:coustom /home/coustom
+
+    log INFO "DE installation complete."
+else
+    log WARN "de/ directory not found at ${DE_SRC} — skipping Phase 2 DE install."
+fi
+
+log INFO "Chroot setup complete."

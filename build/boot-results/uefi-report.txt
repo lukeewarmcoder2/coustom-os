@@ -1,0 +1,23 @@
+de_running=yes
+mem_total_mib=954
+mem_used_mib=282
+failed_units=0
+--- failed units
+--- boot time
+Startup finished in 3.851s (kernel) + 2.067s (userspace) = 5.919s 
+graphical.target reached after 1.988s in userspace.
+--- top RSS (KiB)
+78296 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.pMhmOdvOwW
+66680 python3 /opt/coustom-os/de/session.py
+20044 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
+19660 /usr/sbin/NetworkManager --no-daemon
+12216 /sbin/init
+10636 /lib/systemd/systemd --user
+ 8504 /lib/systemd/systemd-journald
+ 8056 /lib/systemd/systemd-logind
+ 6116 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
+ 6080 /lib/systemd/systemd-udevd
+ 4388 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+ 4272 ps -eo rss=,args= --sort=-rss
+--- errors
+Dec 30 05:41:32 coderslaptop login[443]: pam_env(login:session): Unable to open env file: /etc/default/locale: No such file or directory

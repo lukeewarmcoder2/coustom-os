@@ -1,0 +1,9 @@
+[Unit]
+Description=Coustom OS boot-test probe (test builds only)
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/coustom-probe
+
+[Install]
+WantedBy=multi-user.target

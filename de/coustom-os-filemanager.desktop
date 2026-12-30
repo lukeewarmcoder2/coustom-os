@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse and manage files on Coustom OS
+Exec=python3 /opt/coustom-os/de/filemanager.py
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;Utility;
+Keywords=file;folder;directory;browse;
+StartupNotify=true

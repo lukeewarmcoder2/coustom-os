@@ -1,0 +1,35 @@
+namespace sysinfo
+
+test "parses a full snapshot" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/etc")?
+        std.sys.Fs.make_dir_all("/proc/sys/kernel")?
+        std.sys.write_text("/etc/os-release", "NAME=x\nPRETTY_NAME=\"Coustom OS\"\n")?
+        std.sys.write_text("/proc/sys/kernel/osrelease", "6.1.0\n")?
+        std.sys.write_text("/proc/cpuinfo", "processor\t: 0\nmodel name\t: Test CPU\nprocessor\t: 1\nmodel name\t: Test CPU\n")?
+        std.sys.write_text("/proc/meminfo", "MemTotal:  2048000 kB\nMemAvailable:  1024000 kB\n")?
+        std.sys.write_text("/proc/loadavg", "0.25 0.10 0.05 1/99 123\n")?
+        std.sys.write_text("/proc/uptime", "3725.91 100.00\n")?
+        let info = collect()
+        assert info.os == "Coustom OS"
+        assert info.kernel == "6.1.0"
+        assert info.cpu == "Test CPU"
+        assert info.cpu_threads == 2
+        assert info.mem_total_mib == 2000
+        assert info.mem_used_mib == 1000
+        assert info.load_1m == "0.25"
+        assert info.uptime_s == 3725
+        assert render(info).contains("Uptime:  1h 2m")
+    }
+}
+
+test "missing files give empty values" {
+    provide { std.sys.MemFs } {
+        let info = collect()
+        assert info.os == "unknown"
+        assert info.cpu == "unknown"
+        assert info.mem_total_mib == 0
+        assert info.mem_used_mib == 0
+        assert info.uptime_s == 0
+    }
+}
