@@ -63,6 +63,37 @@ if [[ ! -f /etc/default/locale ]]; then
     echo "LANG=C.UTF-8" > /etc/default/locale
 fi
 
+# Crypto hardening (Bookworm baseline: TLS 1.2+ w/ X25519 & hybrid PQC SSH client).
+# Rebasing to OpenSSL 3.5+ / OpenSSH 10+ in 0.2.0 unlocks X25519MLKEM768 + mlkem768x25519-sha256.
+mkdir -p /etc/ssh/ssh_config.d
+cat > /etc/ssh/ssh_config.d/10-coustom-pqc.conf <<'SSH_EOF'
+Host *
+    KexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org
+    HostKeyAlgorithms ssh-ed25519,rsa-sha2-512,rsa-sha2-256
+    Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com
+    MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
+SSH_EOF
+
+if [[ -f /etc/ssl/openssl.cnf ]] && ! grep -q '# Coustom OS TLS baseline' /etc/ssl/openssl.cnf; then
+    python3 - <<'SSLPY'
+from pathlib import Path
+p = Path("/etc/ssl/openssl.cnf")
+txt = p.read_text(encoding="utf-8")
+if "[openssl_init]" in txt and "ssl_conf = ssl_sect" not in txt:
+    txt = txt.replace("[openssl_init]\n", "[openssl_init]\nssl_conf = ssl_sect\n", 1)
+    txt += (
+        "\n# Coustom OS TLS baseline (Bookworm OpenSSL 3.0)\n"
+        "[ssl_sect]\n"
+        "system_default = system_default_sect\n\n"
+        "[system_default_sect]\n"
+        "MinProtocol = TLSv1.2\n"
+        "CipherString = DEFAULT:@SECLEVEL=2\n"
+        "Groups = X25519:secp384r1:prime256v1\n"
+    )
+    p.write_text(txt, encoding="utf-8")
+SSLPY
+fi
+
 # Placeholder credentials: MUST be replaced before any real image ships.
 groupadd -f netdev
 id coustom >/dev/null 2>&1 || useradd -m -s /bin/bash coustom

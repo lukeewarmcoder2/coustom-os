@@ -333,6 +333,25 @@ class AccountPage(QWizardPage):
         self.autologin_check = QCheckBox("Log in automatically on boot (tty1)")
         form.addRow("", self.autologin_check)
 
+        self.encrypt_check = QCheckBox("Encrypt root disk with LUKS2 (AES-256-XTS + Argon2id)")
+        self.encrypt_check.toggled.connect(self._toggle_luks_fields)
+        form.addRow("", self.encrypt_check)
+
+        self.luks_pw1_label = QLabel("Disk passphrase:")
+        self.luks_pw1_edit = QLineEdit()
+        self.luks_pw1_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        attach_password_toggle(self.luks_pw1_edit)
+        self.luks_pw1_edit.textChanged.connect(self.completeChanged)
+        form.addRow(self.luks_pw1_label, self.luks_pw1_edit)
+
+        self.luks_pw2_label = QLabel("Confirm passphrase:")
+        self.luks_pw2_edit = QLineEdit()
+        self.luks_pw2_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        attach_password_toggle(self.luks_pw2_edit)
+        self.luks_pw2_edit.textChanged.connect(self.completeChanged)
+        form.addRow(self.luks_pw2_label, self.luks_pw2_edit)
+        self._toggle_luks_fields(False)
+
         layout.addLayout(form)
         self.hint_lbl = QLabel("")
         self.hint_lbl.setWordWrap(True)
@@ -370,6 +389,13 @@ class AccountPage(QWizardPage):
         self._caps_timer.stop()
         return super().validatePage()
 
+    def _toggle_luks_fields(self, enabled: bool):
+        self.luks_pw1_label.setVisible(enabled)
+        self.luks_pw1_edit.setVisible(enabled)
+        self.luks_pw2_label.setVisible(enabled)
+        self.luks_pw2_edit.setVisible(enabled)
+        self.completeChanged.emit()
+
     def isComplete(self) -> bool:
         pw1 = self.pw1_edit.text()
         err = validate_account(
@@ -378,6 +404,12 @@ class AccountPage(QWizardPage):
             pw1,
             self.pw2_edit.text(),
         )
+        if not err and self.encrypt_check.isChecked():
+            lpw1 = self.luks_pw1_edit.text()
+            if not lpw1:
+                err = "Disk encryption passphrase cannot be empty."
+            elif lpw1 != self.luks_pw2_edit.text():
+                err = "Disk encryption passphrases do not match."
         self.error_lbl.setText(err)
         self.hint_lbl.setText("" if err else password_strength_hint(pw1))
         return not err
@@ -449,10 +481,17 @@ class ConfirmPage(QWizardPage):
         path = disk.get("path", "")
         self.confirm_edit.clear()
         self.confirm_edit.setPlaceholderText(path)
+        encrypted = self.account_page.encrypt_check.isChecked()
+        parts_txt = (
+            "GPT — 1 MiB BIOS boot, 512 MiB EFI, 1 GiB /boot, remainder LUKS2 root (AES-256-XTS + Argon2id)"
+            if encrypted
+            else "GPT — 1 MiB BIOS boot, 512 MiB FAT32 EFI, remainder ext4 root"
+        )
         self.summary.setText(
             f"Target disk: {path} ({disk.get('model', '')}, {disk.get('size_label', '')})\n"
             f"Boot mode: {detect_boot_mode().upper()}\n"
-            f"Partitions: GPT — 1 MiB BIOS boot, 512 MiB FAT32 EFI, remainder ext4 root\n"
+            f"Encryption: {'LUKS2 (AES-256-XTS + Argon2id)' if encrypted else 'none'}\n"
+            f"Partitions: {parts_txt}\n"
             f"User: {self.account_page.username_edit.text().strip()} "
             f"(autologin: {'yes' if self.account_page.autologin_check.isChecked() else 'no'})\n"
             f"Hostname: {self.account_page.hostname_edit.text().strip()}\n"
@@ -494,6 +533,7 @@ class InstallPage(QWizardPage):
         self.dry_run = dry_run
         self._proc: QProcess | None = None
         self._pw_path: str | None = None
+        self._luks_pw_path: str | None = None
         self._done = False
         self._ok = False
         self._raw_output = ""
@@ -554,6 +594,8 @@ class InstallPage(QWizardPage):
             args.extend(["--fullname", fullname])
         if self.account_page.autologin_check.isChecked():
             args.append("--autologin")
+        if self.account_page.encrypt_check.isChecked():
+            args.append("--encrypt")
 
         if self.dry_run:
             args.append("--dry-run")
@@ -568,6 +610,16 @@ class InstallPage(QWizardPage):
                 "--remove-password-file",
                 "--confirm", _CONFIRM_TOKEN,
             ])
+            if self.account_page.encrypt_check.isChecked():
+                lfd, lpw_path = tempfile.mkstemp(prefix="coustom-luks-")
+                os.fchmod(lfd, 0o600)
+                with os.fdopen(lfd, "w", encoding="utf-8") as fh:
+                    fh.write(self.account_page.luks_pw1_edit.text())
+                self._luks_pw_path = lpw_path
+                args.extend([
+                    "--luks-password-file", lpw_path,
+                    "--remove-luks-password-file",
+                ])
 
         self._proc = QProcess(self)
         self._proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -617,12 +669,14 @@ class InstallPage(QWizardPage):
             self._finish(False, msg)
 
     def _cleanup_pw(self):
-        if self._pw_path and os.path.exists(self._pw_path):
-            try:
-                os.unlink(self._pw_path)
-            except OSError:
-                pass
-        self._pw_path = None
+        for attr in ("_pw_path", "_luks_pw_path"):
+            p = getattr(self, attr, None)
+            if p and os.path.exists(p):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+                setattr(self, attr, None)
 
     def _finish(self, ok: bool, msg: str):
         self._done = True

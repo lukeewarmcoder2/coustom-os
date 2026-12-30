@@ -27,13 +27,13 @@ export FAST_BUILD="${FAST_BUILD:-0}"
 
 # --- Package sets (single source of truth for stage 2) ---
 # --no-install-recommends is used, so runtime needs must be listed explicitly.
-export BASE_PACKAGES="linux-image-${ARCH} live-boot procps systemd-sysv libpam-systemd dbus-user-session udev sudo network-manager wpasupplicant ca-certificates"
+export BASE_PACKAGES="linux-image-${ARCH} live-boot procps systemd-sysv libpam-systemd dbus-user-session udev sudo network-manager wpasupplicant ca-certificates openssh-client"
 # From Debian's non-free-firmware component; covers common Wi-Fi/GPU hardware.
 export FIRMWARE_PACKAGES="firmware-linux-free firmware-linux-nonfree firmware-misc-nonfree firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics"
 export DISPLAY_PACKAGES="xserver-xorg xinit x11-xserver-utils libgl1-mesa-dri openbox xcompmgr alsa-utils fonts-dejavu-core xdg-utils"
 export PYTHON_PACKAGES="python3 python3-pyqt6 python3-xlib"
 export APP_PACKAGES="lxterminal mousepad falkon libnotify-bin"
-export INSTALLER_PACKAGES="parted dosfstools squashfs-tools grub-pc-bin grub-efi-amd64-bin grub2-common efibootmgr"
+export INSTALLER_PACKAGES="parted dosfstools squashfs-tools grub-pc-bin grub-efi-amd64-bin grub2-common efibootmgr cryptsetup cryptsetup-initramfs"
 
 # --- Blood toolchain (WITH_BLOOD=0 to leave it out) ---
 # Pre-alpha upstream: the version and archive hash are pinned on purpose.

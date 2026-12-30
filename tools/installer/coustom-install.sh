@@ -24,6 +24,10 @@ FULLNAME_VAL=""
 TIMEZONE_VAL="UTC"
 BOOT_MODE="auto"
 PASSWORD_FILE=""
+ENCRYPT=0
+LUKS_PASSWORD_FILE=""
+CLEANUP_LUKS_PW_FILE=0
+CRYPT_NAME="coustom-crypt"
 SQUASHFS_PATH="${DEFAULT_SQUASHFS}"
 LIVE_DIR="${DEFAULT_LIVE_DIR}"
 AUTOLOGIN=0
@@ -56,8 +60,11 @@ cleanup() {
     if [[ $CLEANUP_PW_FILE -eq 1 && -n $PASSWORD_FILE ]]; then
         rm -f -- "${PASSWORD_FILE}" || true
     fi
+    if [[ $CLEANUP_LUKS_PW_FILE -eq 1 && -n $LUKS_PASSWORD_FILE ]]; then
+        rm -f -- "${LUKS_PASSWORD_FILE}" || true
+    fi
     if [[ $DRY_RUN -eq 0 && -d $TARGET_DIR ]]; then
-        for mnt in dev/pts dev proc sys boot/efi; do
+        for mnt in dev/pts dev proc sys boot/efi boot; do
             if mountpoint -q "${TARGET_DIR}/${mnt}" 2>/dev/null; then
                 umount -lf "${TARGET_DIR}/${mnt}" || true
             fi
@@ -65,6 +72,9 @@ cleanup() {
         if mountpoint -q "${TARGET_DIR}" 2>/dev/null; then
             umount -lf "${TARGET_DIR}" || true
         fi
+    fi
+    if [[ $DRY_RUN -eq 0 && $ENCRYPT -eq 1 ]] && [[ -e "/dev/mapper/${CRYPT_NAME}" ]]; then
+        cryptsetup close "${CRYPT_NAME}" >/dev/null 2>&1 || true
     fi
     exit "${ec}"
 }
@@ -83,6 +93,9 @@ Options:
   --boot-mode MODE        auto | bios | uefi (default: auto)
   --password-file FILE    File holding the new user's password (never logged)
   --remove-password-file  Delete --password-file on exit
+  --encrypt               Encrypt root partition with LUKS2 (AES-256-XTS + Argon2id)
+  --luks-password-file F  File holding the LUKS2 passphrase (required with --encrypt)
+  --remove-luks-password-file  Delete --luks-password-file on exit
   --autologin             Enable tty1 autologin for the new user
   --source PATH           Live squashfs image path
   --live-dir PATH         Directory holding live vmlinuz/initrd
@@ -101,6 +114,9 @@ while [[ $# -gt 0 ]]; do
         --boot-mode) BOOT_MODE="${2:-}"; shift 2 ;;
         --password-file) PASSWORD_FILE="${2:-}"; shift 2 ;;
         --remove-password-file) CLEANUP_PW_FILE=1; shift ;;
+        --encrypt) ENCRYPT=1; shift ;;
+        --luks-password-file) LUKS_PASSWORD_FILE="${2:-}"; shift 2 ;;
+        --remove-luks-password-file) CLEANUP_LUKS_PW_FILE=1; shift ;;
         --autologin) AUTOLOGIN=1; shift ;;
         --source) SQUASHFS_PATH="${2:-}"; shift 2 ;;
         --live-dir) LIVE_DIR="${2:-}"; shift 2 ;;
@@ -133,6 +149,10 @@ if [[ $DRY_RUN -eq 0 ]]; then
     [[ $CONFIRM_VAL == "${CONFIRM_TOKEN}" ]] || die "Refusing to erase disk without --confirm ${CONFIRM_TOKEN}."
     [[ -n $PASSWORD_FILE && -f $PASSWORD_FILE ]] || die "--password-file must point to an existing file."
     [[ -s $PASSWORD_FILE ]] || die "--password-file is empty."
+    if [[ $ENCRYPT -eq 1 ]]; then
+        [[ -n $LUKS_PASSWORD_FILE && -f $LUKS_PASSWORD_FILE ]] || die "--luks-password-file is required with --encrypt."
+        [[ -s $LUKS_PASSWORD_FILE ]] || die "--luks-password-file is empty."
+    fi
     [[ -f $SQUASHFS_PATH ]] || die "Live squashfs image not found at ${SQUASHFS_PATH}."
 fi
 
@@ -219,7 +239,17 @@ progress 5 "Validating target disk ${DISK}..."
 validate_disk
 
 EFI_PART="$(part_path "${DISK}" 2)"
-ROOT_PART="$(part_path "${DISK}" 3)"
+if [[ $ENCRYPT -eq 1 ]]; then
+    BOOT_PART="$(part_path "${DISK}" 3)"
+    ROOT_PART="$(part_path "${DISK}" 4)"
+    ROOT_FS_DEV="/dev/mapper/${CRYPT_NAME}"
+    PART_DESC="GPT — 1: bios_grub (1-2 MiB), 2: ESP FAT32 ${EFI_PART} (2-514 MiB), 3: /boot ext4 ${BOOT_PART} (514-1538 MiB), 4: LUKS2 ${ROOT_PART} -> ${ROOT_FS_DEV} (1538 MiB-100%)"
+else
+    BOOT_PART=""
+    ROOT_PART="$(part_path "${DISK}" 3)"
+    ROOT_FS_DEV="${ROOT_PART}"
+    PART_DESC="GPT — 1: bios_grub (1-2 MiB), 2: ESP FAT32 ${EFI_PART} (2-514 MiB), 3: ext4 ${ROOT_PART} (514 MiB-100%)"
+fi
 
 if [[ $DRY_RUN -eq 1 ]]; then
     progress 15 "Dry run — no disk changes will be made."
@@ -227,7 +257,8 @@ if [[ $DRY_RUN -eq 1 ]]; then
 DRY-RUN PLAN:
   Target disk : ${DISK}
   Boot mode   : ${RESOLVED_BOOT}
-  Partitions  : GPT — 1: bios_grub (1-2 MiB), 2: ESP FAT32 ${EFI_PART} (2-514 MiB), 3: ext4 ${ROOT_PART} (514 MiB-100%)
+  Encryption  : $([[ $ENCRYPT -eq 1 ]] && echo "LUKS2 (AES-256-XTS + Argon2id)" || echo "none")
+  Partitions  : ${PART_DESC}
   Source      : ${SQUASHFS_PATH}
   Live dir    : ${LIVE_DIR}
   Hostname    : ${HOSTNAME_VAL}
@@ -242,30 +273,62 @@ fi
 for cmd in wipefs parted partprobe mkfs.vfat mkfs.ext4 unsquashfs blkid chroot grub-install grub-mkconfig; do
     command -v "${cmd}" >/dev/null 2>&1 || die "Required command missing: ${cmd}"
 done
+if [[ $ENCRYPT -eq 1 ]]; then
+    command -v cryptsetup >/dev/null 2>&1 || die "Required command missing: cryptsetup"
+fi
 
 # --- Partition & format -------------------------------------------------------
 progress 10 "Creating GPT partition table on ${DISK}..."
 wipefs -af "${DISK}" >/dev/null 2>&1 || true
-parted --script --align optimal "${DISK}" \
-    mklabel gpt \
-    mkpart bios_grub 1MiB 2MiB \
-    set 1 bios_grub on \
-    mkpart ESP fat32 2MiB 514MiB \
-    set 2 esp on \
-    mkpart root ext4 514MiB 100%
+if [[ $ENCRYPT -eq 1 ]]; then
+    # Separate unencrypted /boot so GRUB 2.06 boots cleanly with Argon2id LUKS2 root.
+    parted --script --align optimal "${DISK}" \
+        mklabel gpt \
+        mkpart bios_grub 1MiB 2MiB \
+        set 1 bios_grub on \
+        mkpart ESP fat32 2MiB 514MiB \
+        set 2 esp on \
+        mkpart boot ext4 514MiB 1538MiB \
+        mkpart cryptroot 1538MiB 100%
+else
+    parted --script --align optimal "${DISK}" \
+        mklabel gpt \
+        mkpart bios_grub 1MiB 2MiB \
+        set 1 bios_grub on \
+        mkpart ESP fat32 2MiB 514MiB \
+        set 2 esp on \
+        mkpart root ext4 514MiB 100%
+fi
 
 partprobe "${DISK}" || true
 command -v udevadm >/dev/null 2>&1 && udevadm settle --timeout=10 || sleep 2
 [[ -b $EFI_PART && -b $ROOT_PART ]] || die "Expected partitions ${EFI_PART} and ${ROOT_PART} did not appear."
+if [[ $ENCRYPT -eq 1 ]]; then
+    [[ -b $BOOT_PART ]] || die "Expected /boot partition ${BOOT_PART} did not appear."
+    progress 16 "Encrypting root partition with LUKS2 (AES-256-XTS + Argon2id)..."
+    cryptsetup luksFormat --batch-mode --type luks2 \
+        --cipher aes-xts-plain64 --key-size 512 \
+        --hash sha256 --pbkdf argon2id \
+        --key-file "${LUKS_PASSWORD_FILE}" "${ROOT_PART}" >>"${LOG_FILE}" 2>&1 || die "LUKS2 formatting failed."
+    cryptsetup open --type luks2 --key-file "${LUKS_PASSWORD_FILE}" \
+        "${ROOT_PART}" "${CRYPT_NAME}" >>"${LOG_FILE}" 2>&1 || die "Failed to open LUKS2 container."
+fi
 
-progress 20 "Formatting EFI (${EFI_PART}) and root (${ROOT_PART})..."
+progress 20 "Formatting target filesystems..."
 mkfs.vfat -F 32 -n EFI "${EFI_PART}" >/dev/null
-mkfs.ext4 -F -L coustom-root "${ROOT_PART}" >/dev/null
+if [[ $ENCRYPT -eq 1 ]]; then
+    mkfs.ext4 -F -L coustom-boot "${BOOT_PART}" >/dev/null
+fi
+mkfs.ext4 -F -L coustom-root "${ROOT_FS_DEV}" >/dev/null
 
 # --- Mount target & extract squashfs ------------------------------------------
 progress 25 "Mounting target filesystem..."
 mkdir -p "${TARGET_DIR}"
-mount "${ROOT_PART}" "${TARGET_DIR}"
+mount "${ROOT_FS_DEV}" "${TARGET_DIR}"
+if [[ $ENCRYPT -eq 1 ]]; then
+    mkdir -p "${TARGET_DIR}/boot"
+    mount "${BOOT_PART}" "${TARGET_DIR}/boot"
+fi
 mkdir -p "${TARGET_DIR}/boot/efi"
 mount "${EFI_PART}" "${TARGET_DIR}/boot/efi"
 
@@ -290,17 +353,33 @@ rm -f "${TARGET_DIR}/etc/systemd/system/coustom-probe.service" \
       "${TARGET_DIR}/usr/local/lib/coustom-probe.sh" \
       "${TARGET_DIR}/usr/share/applications/coustom-os-installer.desktop"
 
-# --- fstab, hostname, locale, timezone ----------------------------------------
+# --- fstab, crypttab, hostname, locale, timezone ------------------------------
 progress 70 "Writing fstab, hostname, and locale configuration..."
-ROOT_UUID="$(blkid -s UUID -o value "${ROOT_PART}")"
+ROOT_UUID="$(blkid -s UUID -o value "${ROOT_FS_DEV}")"
 EFI_UUID="$(blkid -s UUID -o value "${EFI_PART}")"
 [[ -n $ROOT_UUID && -n $EFI_UUID ]] || die "Failed to read filesystem UUIDs."
 
-cat > "${TARGET_DIR}/etc/fstab" <<FSTAB_EOF
+if [[ $ENCRYPT -eq 1 ]]; then
+    BOOT_UUID="$(blkid -s UUID -o value "${BOOT_PART}")"
+    LUKS_UUID="$(blkid -s UUID -o value "${ROOT_PART}")"
+    [[ -n $BOOT_UUID && -n $LUKS_UUID ]] || die "Failed to read boot/LUKS UUIDs."
+    cat > "${TARGET_DIR}/etc/crypttab" <<CRYPTTAB_EOF
+# /etc/crypttab — generated by coustom-install (LUKS2 AES-256-XTS + Argon2id)
+${CRYPT_NAME}  UUID=${LUKS_UUID}  none  luks,discard
+CRYPTTAB_EOF
+    cat > "${TARGET_DIR}/etc/fstab" <<FSTAB_EOF
+# /etc/fstab — generated by coustom-install
+/dev/mapper/${CRYPT_NAME}  /          ext4  errors=remount-ro  0  1
+UUID=${BOOT_UUID}          /boot      ext4  defaults           0  2
+UUID=${EFI_UUID}           /boot/efi  vfat  umask=0077         0  1
+FSTAB_EOF
+else
+    cat > "${TARGET_DIR}/etc/fstab" <<FSTAB_EOF
 # /etc/fstab — generated by coustom-install
 UUID=${ROOT_UUID}  /          ext4  errors=remount-ro  0  1
 UUID=${EFI_UUID}   /boot/efi  vfat  umask=0077         0  1
 FSTAB_EOF
+fi
 
 echo "${HOSTNAME_VAL}" > "${TARGET_DIR}/etc/hostname"
 cat > "${TARGET_DIR}/etc/hosts" <<HOSTS_EOF
