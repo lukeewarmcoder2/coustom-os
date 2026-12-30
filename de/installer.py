@@ -23,6 +23,7 @@ import sys
 import tempfile
 
 from PyQt6.QtCore import QProcess, Qt
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFormLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar,
@@ -300,7 +301,7 @@ class ConfirmPage(QWizardPage):
         self.setTitle("Confirm Installation")
         self.setSubTitle("Review the exact changes before starting.")
         self.setCommitPage(True)
-        self.setButtonText(QWizard.WizardButton.CommitButton, "Validate (Dry Run)" if dry_run else "Erase & Install")
+        self.setButtonText(QWizard.WizardButton.CommitButton, "Validate (Dry Run)" if dry_run else "Erase && Install")
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -518,7 +519,7 @@ class InstallerWizard(QWizard):
         super().__init__(parent)
         self.setWindowTitle("Coustom OS Installer" + (" (Dry Run)" if dry_run else ""))
         self.resize(680, 500)
-        self.setWizardStyle(QWizard.WizardStyle.ModernStyle)
+        self.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
         self._apply_theme()
 
         welcome = WelcomePage(dry_run)
@@ -534,6 +535,23 @@ class InstallerWizard(QWizard):
         self.addPage(install_page)
 
     def _apply_theme(self):
+        palette = QPalette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(settings["taskbar_bg"]))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(settings["taskbar_fg"]))
+        palette.setColor(QPalette.ColorRole.Base, QColor(settings["taskbar_hover"]))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(settings["taskbar_bg"]))
+        palette.setColor(QPalette.ColorRole.Text, QColor(settings["taskbar_fg"]))
+        palette.setColor(QPalette.ColorRole.Button, QColor(settings["taskbar_hover"]))
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor(settings["taskbar_fg"]))
+        palette.setColor(QPalette.ColorRole.Mid, QColor(settings["taskbar_hover"]))
+        palette.setColor(QPalette.ColorRole.Light, QColor(settings["taskbar_active"]))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(settings["taskbar_accent"]))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#11111b"))
+        self.setPalette(palette)
+        app = QApplication.instance()
+        if app is not None:
+            app.setPalette(palette)
+
         self.setStyleSheet(f"""
             QWizard, QWizardPage {{
                 background: {settings['taskbar_bg']};
