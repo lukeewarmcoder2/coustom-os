@@ -39,6 +39,10 @@ export INSTALLER_PACKAGES="parted dosfstools squashfs-tools grub-pc-bin grub-efi
 # Pre-alpha upstream: the version and archive hash are pinned on purpose.
 # The toolchain needs x86-64-v3 (Haswell/Zen); all shipped Blood helpers are built generic.
 export WITH_BLOOD="${WITH_BLOOD:-1}"
+
+# --- Desktop shell (UI_SHELL=cpp for C++20/Qt6 shell, or python for de/session.py) ---
+export UI_SHELL="${UI_SHELL:-cpp}"
+export UI_BUILD_PACKAGES="g++ make pkg-config qt6-base-dev libx11-dev"
 export BLOOD_VERSION="0.0.26"
 export BLOOD_SHA256="48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6"
 # Pulls in libc6-dev and binutils as hard dependencies.

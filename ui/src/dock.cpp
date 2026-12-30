@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QGuiApplication>
 #include <QPainter>
+#include <QLinearGradient>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>

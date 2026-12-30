@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QLinearGradient>
 #include <QProcess>
 #include <QScreen>
 #include <QTimer>

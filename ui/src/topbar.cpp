@@ -6,8 +6,10 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QPainter>
+#include <QLinearGradient>
 #include <QPainterPath>
 #include <QScreen>
+#include <QTimer>
 
 namespace coustom::ui {
 

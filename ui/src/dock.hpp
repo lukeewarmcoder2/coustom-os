@@ -6,6 +6,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QWidget>
+#include <functional>
 
 namespace coustom::ui {
 

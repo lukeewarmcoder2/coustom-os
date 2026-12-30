@@ -81,4 +81,7 @@ make -j$(nproc)
 ./build/coustom-shell
 ```
 
-`de/` remains the active ISO session until you choose to cut over.
+`build/06_build_ui.sh` builds `coustom-shell` inside the Bookworm chroot and
+sets it as the default ISO session (`UI_SHELL=cpp`). Pass `UI_SHELL=python` to
+both Stage 2 and Stage 6 (or `sudo UI_SHELL=python ./run_build.sh`) to fall back
+to `de/session.py`.

@@ -88,6 +88,10 @@ if [[ $WITH_BLOOD == 1 ]]; then
     read -ra EXTRA <<<"${BLOOD_PACKAGES}"
     PACKAGES+=("${EXTRA[@]}")
 fi
+if [[ $UI_SHELL == cpp ]]; then
+    read -ra UI_EXTRA <<<"${UI_BUILD_PACKAGES}"
+    PACKAGES+=("${UI_EXTRA[@]}")
+fi
 chroot "${ROOTFS_DIR}" "${INNER_SCRIPT}" "${PACKAGES[@]}" 2>&1 | tee -a "${LOG_DIR}/chroot_setup.log"
 
 rm -f "${ROOTFS_DIR}${INNER_SCRIPT}"
@@ -115,10 +119,21 @@ if [[ -d "${DE_SRC}" ]]; then
     # Openbox autostart — launches the DE session on login
     AUTOSTART_DIR="${ROOTFS_DIR}/home/coustom/.config/openbox"
     mkdir -p "${AUTOSTART_DIR}"
-    cat > "${AUTOSTART_DIR}/autostart" <<'AUTOSTART_EOF'
-# Coustom OS Desktop Environment
+    if [[ $UI_SHELL == cpp ]]; then
+        cat > "${AUTOSTART_DIR}/autostart" <<'AUTOSTART_EOF'
+# Coustom OS Desktop Shell (C++20 / Qt6)
+if [[ -x /usr/local/bin/coustom-shell ]]; then
+    /usr/local/bin/coustom-shell &
+else
+    python3 /opt/coustom-os/de/session.py &
+fi
+AUTOSTART_EOF
+    else
+        cat > "${AUTOSTART_DIR}/autostart" <<'AUTOSTART_EOF'
+# Coustom OS Desktop Environment (Python / PyQt6)
 python3 /opt/coustom-os/de/session.py &
 AUTOSTART_EOF
+    fi
 
     # .xinitrc — start Openbox (which then runs autostart above)
     cat > "${ROOTFS_DIR}/home/coustom/.xinitrc" <<'XINITRC_EOF'

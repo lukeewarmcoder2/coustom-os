@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPainter>
+#include <QLinearGradient>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>

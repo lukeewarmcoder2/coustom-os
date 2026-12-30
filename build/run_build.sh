@@ -19,6 +19,7 @@ log INFO "=== Coustom OS build starting: ${OS_NAME} ${OS_VERSION} ==="
 "${SCRIPT_DIR}/01_bootstrap_rootfs.sh"
 "${SCRIPT_DIR}/02_chroot_setup.sh"
 "${SCRIPT_DIR}/05_install_blood.sh"
+"${SCRIPT_DIR}/06_build_ui.sh"
 PROBE_TOOL="${SCRIPT_DIR}/../tools/boot-test/install_probe.sh"
 # Always strip first so a release build cannot inherit an earlier probe.
 bash "${PROBE_TOOL}" --remove "${ROOTFS_DIR}"

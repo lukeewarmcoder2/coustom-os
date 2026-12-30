@@ -3,7 +3,7 @@
 set -uo pipefail   # no -e: a failing check must still produce a report
 
 readonly PORT=/dev/ttyS0
-readonly DE_PATTERN="${DE_PATTERN:-de/session\.py}"
+readonly DE_PATTERN="${DE_PATTERN:-coustom-shell|de/session\.py}"
 readonly WAIT_SECS="${WAIT_SECS:-240}"
 readonly SETTLE_SECS="${SETTLE_SECS:-60}"
 
