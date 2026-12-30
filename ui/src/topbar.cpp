@@ -3,10 +3,11 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QPainter>
 #include <QLinearGradient>
+#include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
 #include <QTimer>
@@ -40,70 +41,105 @@ TopBar::TopBar(ewmh::EwmhManager* ewmh, const theme::Palette& palette, QWidget* 
         "  color: %1;"
         "  border: none;"
         "  border-radius: 7px;"
-        "  padding: 2px 9px;"
+        "  padding: 2px 8px;"
         "  font-size: %2pt;"
         "}"
         "QPushButton:hover {"
-        "  background: rgba(125, 207, 255, 38);"
+        "  background: rgba(125, 207, 255, 42);"
         "}")
         .arg(m_pal.fg)
         .arg(qMax(9, m_pal.fontSize - 1));
 
-    // Left: Brand + Active window title
+    // Left: Brand + divider + active window title
     auto* brandBtn = new QPushButton(" Coustom");
-    brandBtn->setIcon(icons::brandMark(14));
-    brandBtn->setIconSize(QSize(14, 14));
+    brandBtn->setIcon(icons::brandMark(15));
+    brandBtn->setIconSize(QSize(15, 15));
     brandBtn->setCursor(Qt::PointingHandCursor);
-    brandBtn->setStyleSheet(pillStyle + " QPushButton { font-weight: 600; }");
+    brandBtn->setStyleSheet(pillStyle + " QPushButton { font-weight: 700; letter-spacing: 0.2px; }");
     connect(brandBtn, &QPushButton::clicked, this, &TopBar::launcherRequested);
     row->addWidget(brandBtn);
 
+    auto* ldiv = new QFrame();
+    ldiv->setFixedSize(1, 13);
+    ldiv->setStyleSheet("background: rgba(255, 255, 255, 30); border: none;");
+    row->addWidget(ldiv);
+
     m_titleLbl = new QLabel("Desktop");
-    m_titleLbl->setStyleSheet(QStringLiteral("color: %1; font-size: %2pt; padding-left: 6px;")
+    m_titleLbl->setStyleSheet(QStringLiteral("color: %1; font-size: %2pt; font-weight: 500; padding-left: 4px;")
                                   .arg(m_pal.fgMuted)
                                   .arg(qMax(9, m_pal.fontSize - 1)));
     row->addWidget(m_titleLbl);
 
     row->addStretch(1);
 
-    // Center: macOS-style crisp clock & date
+    // Center: crisp frosted clock pill
     m_clockBtn = new QPushButton();
     m_clockBtn->setCursor(Qt::PointingHandCursor);
-    m_clockBtn->setStyleSheet(pillStyle + " QPushButton { font-weight: 600; }");
+    m_clockBtn->setStyleSheet(QStringLiteral(
+        "QPushButton {"
+        "  background: rgba(255, 255, 255, 14);"
+        "  color: %1;"
+        "  border: 1px solid rgba(255, 255, 255, 22);"
+        "  border-radius: 10px;"
+        "  padding: 2px 14px;"
+        "  font-size: %2pt;"
+        "  font-weight: 600;"
+        "}"
+        "QPushButton:hover {"
+        "  background: rgba(125, 207, 255, 42);"
+        "  border-color: rgba(125, 207, 255, 95);"
+        "}")
+        .arg(m_pal.fg)
+        .arg(qMax(9, m_pal.fontSize - 1)));
     connect(m_clockBtn, &QPushButton::clicked, this, &TopBar::clockClicked);
     row->addWidget(m_clockBtn);
 
     row->addStretch(1);
 
-    // Right: Tray pills + Spotlight search icon
+    // Right: Grouped macOS Control Center status capsule
+    auto* capsule = new QFrame();
+    capsule->setStyleSheet(
+        "QFrame {"
+        "  background: rgba(255, 255, 255, 14);"
+        "  border: 1px solid rgba(255, 255, 255, 22);"
+        "  border-radius: 10px;"
+        "}");
+    auto* capRow = new QHBoxLayout(capsule);
+    capRow->setContentsMargins(4, 0, 4, 0);
+    capRow->setSpacing(1);
+
     m_batBtn = new QPushButton();
     m_batBtn->setEnabled(false);
     m_batBtn->setStyleSheet(pillStyle + " QPushButton:disabled { color: " + m_pal.fg + "; }");
     m_batBtn->hide();
-    row->addWidget(m_batBtn);
+    capRow->addWidget(m_batBtn);
 
     m_netBtn = new QPushButton("Offline");
-    m_netBtn->setIcon(icons::wifi(QColor(m_pal.fg), false, true, 14));
-    m_netBtn->setIconSize(QSize(14, 14));
+    m_netBtn->setIcon(icons::wifi(QColor(m_pal.fg), false, true, 13));
+    m_netBtn->setIconSize(QSize(13, 13));
     m_netBtn->setCursor(Qt::PointingHandCursor);
     m_netBtn->setStyleSheet(pillStyle);
     connect(m_netBtn, &QPushButton::clicked, this, &TopBar::networkClicked);
-    row->addWidget(m_netBtn);
+    capRow->addWidget(m_netBtn);
 
     m_volBtn = new QPushButton("--");
-    m_volBtn->setIcon(icons::volume(QColor(m_pal.fg), 0, true, false, 14));
-    m_volBtn->setIconSize(QSize(14, 14));
+    m_volBtn->setIcon(icons::volume(QColor(m_pal.fg), 0, true, false, 13));
+    m_volBtn->setIconSize(QSize(13, 13));
     m_volBtn->setCursor(Qt::PointingHandCursor);
     m_volBtn->setStyleSheet(pillStyle);
     connect(m_volBtn, &QPushButton::clicked, this, &TopBar::volumeClicked);
-    row->addWidget(m_volBtn);
+    capRow->addWidget(m_volBtn);
+
+    row->addWidget(capsule);
 
     auto* searchBtn = new QPushButton();
-    searchBtn->setIcon(icons::search(QColor(m_pal.fg), 14));
+    searchBtn->setIcon(icons::search(QColor(m_pal.accent), 14));
     searchBtn->setIconSize(QSize(14, 14));
     searchBtn->setToolTip("Search applications");
     searchBtn->setCursor(Qt::PointingHandCursor);
-    searchBtn->setStyleSheet(pillStyle);
+    searchBtn->setStyleSheet(
+        "QPushButton { background: rgba(125,207,255,22); border: 1px solid rgba(125,207,255,58); border-radius: 10px; padding: 2px 8px; }"
+        "QPushButton:hover { background: rgba(125,207,255,54); }");
     connect(searchBtn, &QPushButton::clicked, this, &TopBar::launcherRequested);
     row->addWidget(searchBtn);
 
@@ -111,19 +147,22 @@ TopBar::TopBar(ewmh::EwmhManager* ewmh, const theme::Palette& palette, QWidget* 
     m_clockTimer.setInterval(10000);
     connect(&m_clockTimer, &QTimer::timeout, this, &TopBar::updateClock);
     m_clockTimer.start();
-
     reposition();
 }
 
 void TopBar::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.fillRect(rect(), QColor(12, 15, 26, 208));
-    // Subtle hairline bottom border with whisper of cyan-to-violet sheen.
+    QLinearGradient bg(0, 0, 0, height());
+    bg.setColorAt(0.0, QColor(14, 18, 32, 218));
+    bg.setColorAt(1.0, QColor(10, 13, 24, 206));
+    p.fillRect(rect(), bg);
+
+    // Subtle specular cyan-violet sheen line along bottom edge.
     QLinearGradient line(0, 0, width(), 0);
-    line.setColorAt(0.0, QColor(125, 207, 255, 55));
-    line.setColorAt(0.5, QColor(255, 255, 255, 28));
-    line.setColorAt(1.0, QColor(187, 154, 247, 55));
+    line.setColorAt(0.0, QColor(125, 207, 255, 78));
+    line.setColorAt(0.45, QColor(255, 255, 255, 28));
+    line.setColorAt(1.0, QColor(187, 154, 247, 78));
     p.fillRect(0, height() - 1, width(), 1, line);
 }
 
@@ -167,7 +206,7 @@ void TopBar::showEvent(QShowEvent* event) {
 
 void TopBar::updateClock() {
     const QDateTime now = QDateTime::currentDateTime();
-    m_clockBtn->setText(now.toString("ddd dd MMM  HH:mm"));
+    m_clockBtn->setText(now.toString("ddd d MMM  ·  HH:mm"));
     m_clockBtn->setToolTip(now.toString("dddd, d MMMM yyyy"));
 }
 
@@ -178,36 +217,29 @@ void TopBar::setActiveTitle(const QString& title) {
 
 void TopBar::updateStatus(const blood::StatusSnapshot& snap) {
     const QColor fg(m_pal.fg);
-    // Network
     if (!snap.network.available) {
-        m_netBtn->setIcon(icons::wifi(fg, false, false, 14));
+        m_netBtn->setIcon(icons::wifi(fg, false, false, 13));
         m_netBtn->setText("N/A");
     } else if (snap.network.connected && snap.network.connType == "ethernet") {
-        m_netBtn->setIcon(icons::ethernet(fg, 14));
+        m_netBtn->setIcon(icons::ethernet(fg, 13));
         m_netBtn->setText("LAN");
     } else if (snap.network.connected) {
-        m_netBtn->setIcon(icons::wifi(fg, true, true, 14));
+        m_netBtn->setIcon(icons::wifi(QColor("#73daca"), true, true, 13));
         m_netBtn->setText(snap.network.connection.isEmpty() ? "Online" : snap.network.connection.left(14));
     } else {
-        m_netBtn->setIcon(icons::wifi(fg, false, true, 14));
+        m_netBtn->setIcon(icons::wifi(fg, false, true, 13));
         m_netBtn->setText("Offline");
     }
     m_netBtn->setToolTip(snap.network.detail);
 
-    // Volume
-    m_volBtn->setIcon(icons::volume(fg, snap.volume.percent, snap.volume.muted, snap.volume.available, 14));
-    if (!snap.volume.available) {
-        m_volBtn->setText("--");
-    } else if (snap.volume.muted) {
-        m_volBtn->setText("Muted");
-    } else {
-        m_volBtn->setText(QStringLiteral("%1%").arg(snap.volume.percent));
-    }
+    m_volBtn->setIcon(icons::volume(fg, snap.volume.percent, snap.volume.muted, snap.volume.available, 13));
+    if (!snap.volume.available) m_volBtn->setText("--");
+    else if (snap.volume.muted) m_volBtn->setText("Muted");
+    else m_volBtn->setText(QStringLiteral("%1%").arg(snap.volume.percent));
     m_volBtn->setToolTip(snap.volume.available
                              ? QStringLiteral("Volume: %1% (%2)").arg(snap.volume.percent).arg(snap.volume.control)
                              : snap.volume.detail);
 
-    // Battery
     if (snap.battery.present) {
         m_batBtn->setIcon(icons::battery(fg, snap.battery.percent, snap.battery.charging, 15));
         m_batBtn->setText(QStringLiteral("%1%").arg(snap.battery.percent));

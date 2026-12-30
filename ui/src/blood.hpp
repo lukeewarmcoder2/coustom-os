@@ -49,6 +49,17 @@ struct StatusSnapshot {
     BatteryStatus battery;
 };
 
+struct SysInfo {
+    QString os;
+    QString kernel;
+    QString cpu;
+    int cpuThreads = 0;
+    int memTotalMib = 0;
+    int memUsedMib = 0;
+    QString load1m;
+    quint64 uptimeS = 0;
+};
+
 struct ConfigData {
     QString wallpaper;
     QString wallpaperMode = "fill";
@@ -65,6 +76,7 @@ public:
 
     void refreshStatus();
     void refreshApps();
+    void refreshSysInfo();
     void setVolume(int percent, const QString& control = "Master");
     void toggleMute(const QString& control = "Master");
     void setWifiEnabled(bool enabled);
@@ -76,6 +88,7 @@ public:
 signals:
     void statusUpdated(const coustom::blood::StatusSnapshot& snapshot);
     void appsLoaded(const QVector<coustom::blood::AppEntry>& apps);
+    void sysInfoUpdated(const coustom::blood::SysInfo& info);
     void volumeChanged(const coustom::blood::VolumeStatus& volume);
     void networkChanged(const coustom::blood::NetworkStatus& network);
 

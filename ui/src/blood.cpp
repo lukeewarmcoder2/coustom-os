@@ -144,6 +144,24 @@ void BloodClient::refreshApps() {
     proc->start(exe, {"--json"});
 }
 
+void BloodClient::refreshSysInfo() {
+    runJson("coustom-info", {"--json"}, [this](const QByteArray& out) {
+        const QJsonDocument doc = QJsonDocument::fromJson(out);
+        if (!doc.isObject()) return;
+        const QJsonObject o = doc.object();
+        SysInfo info;
+        info.os = o.value("os").toString();
+        info.kernel = o.value("kernel").toString();
+        info.cpu = o.value("cpu").toString();
+        info.cpuThreads = o.value("cpu_threads").toInt();
+        info.memTotalMib = o.value("mem_total_mib").toInt();
+        info.memUsedMib = o.value("mem_used_mib").toInt();
+        info.load1m = o.value("load_1m").toString();
+        info.uptimeS = static_cast<quint64>(o.value("uptime_s").toDouble());
+        emit sysInfoUpdated(info);
+    });
+}
+
 void BloodClient::setVolume(int percent, const QString& control) {
     runJson("coustom-status",
             {"volume-set", QString::number(qBound(0, percent, 100)), "--control", control, "--json"},

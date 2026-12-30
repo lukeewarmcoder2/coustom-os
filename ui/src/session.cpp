@@ -42,6 +42,11 @@ void ShellSession::start() {
     connect(m_topBar, &TopBar::launcherRequested, this, toggleLauncher);
     connect(m_dock, &DockBar::launcherClicked, this, toggleLauncher);
     connect(m_launcher, &SpotlightLauncher::lockRequested, this, &ShellSession::lockSession);
+    connect(m_dock, &DockBar::lockClicked, this, &ShellSession::lockSession);
+    connect(&m_blood, &blood::BloodClient::sysInfoUpdated, this, [this](const blood::SysInfo& info) {
+        if (m_desktop) m_desktop->setSysInfo(info);
+        if (m_launcher) m_launcher->setSysInfo(info);
+    });
 
     // Tray popups
     connect(m_topBar, &TopBar::clockClicked, this, [this]() {
@@ -89,6 +94,7 @@ void ShellSession::start() {
     syncWindows();
     m_blood.refreshApps();
     m_blood.refreshStatus();
+    m_blood.refreshSysInfo();
     m_statusTimer.setInterval(10000);
     connect(&m_statusTimer, &QTimer::timeout, &m_blood, &blood::BloodClient::refreshStatus);
     m_statusTimer.start();

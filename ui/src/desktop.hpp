@@ -23,6 +23,7 @@ public:
                    QWidget* parent = nullptr);
 
     void reloadConfig();
+    void setSysInfo(const blood::SysInfo& info);
     void show();
 
 protected:
@@ -37,12 +38,14 @@ private:
     void keepBehind();
     void loadWallpaper();
     void ensureProceduralBackdrop();
+    void drawAmbientClock(QPainter& p);
     void showContextMenu(const QPoint& globalPos);
     void syncWatchedPaths();
 
     ewmh::EwmhManager* m_ewmh = nullptr;
     blood::BloodClient* m_blood = nullptr;
     theme::Palette m_pal;
+    blood::SysInfo m_sysInfo;
     std::function<void()> m_onClick;
     std::function<void()> m_onLock;
 
@@ -50,10 +53,10 @@ private:
     QString m_wpMode = "fill";
     QPixmap m_wpRaw;
     QPixmap m_cached;
-    QSize m_cachedSize;
     QString m_cachedKey;
     QFileSystemWatcher m_watcher;
     QTimer m_reloadTimer;
+    QTimer m_clockTimer;
 };
 
 }  // namespace coustom::ui

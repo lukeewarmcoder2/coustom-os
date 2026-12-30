@@ -3,8 +3,8 @@
 
 #include <QApplication>
 #include <QGuiApplication>
-#include <QPainter>
 #include <QLinearGradient>
+#include <QPainter>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
@@ -12,6 +12,10 @@
 #include <QVBoxLayout>
 
 namespace coustom::ui {
+
+namespace {
+constexpr int kShadowPad = 10;
+}
 
 DockBar::DockBar(ewmh::EwmhManager* ewmh, const theme::Palette& palette, QWidget* parent)
     : QWidget(parent), m_ewmh(ewmh), m_pal(palette) {
@@ -21,64 +25,76 @@ DockBar::DockBar(ewmh::EwmhManager* ewmh, const theme::Palette& palette, QWidget
     setAttribute(Qt::WA_X11NetWmWindowTypeDock, true);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setFocusPolicy(Qt::NoFocus);
-    setFixedHeight(m_pal.dockHeight);
+    setFixedHeight(m_pal.dockHeight + kShadowPad + 8);
 
     if (QScreen* s = QApplication::primaryScreen()) {
         connect(s, &QScreen::geometryChanged, this, [this]() { reposition(); });
     }
 
     m_rootLayout = new QHBoxLayout(this);
-    m_rootLayout->setContentsMargins(12, 6, 12, 6);
+    m_rootLayout->setContentsMargins(kShadowPad + 14, kShadowPad + 4, kShadowPad + 14, kShadowPad + 2);
     m_rootLayout->setSpacing(6);
 
     // Launcher grid button
     m_rootLayout->addWidget(makePinnedButton(
-        icons::launcherGrid(QColor(m_pal.fg), 24),
-        "Applications",
-        [this]() { emit launcherClicked(); }));
+        icons::launcherGrid(QColor(m_pal.fg), 28), "Applications",
+        [this]() { emit launcherClicked(); }, 28), 0, Qt::AlignVCenter);
 
-    // Quick pinned apps
-    m_rootLayout->addWidget(makePinnedButton(icons::terminal(28), "Terminal", []() {
+    // Pinned handcrafted OS icons
+    m_rootLayout->addWidget(makePinnedButton(icons::terminal(34), "Terminal", []() {
         QProcess::startDetached("lxterminal", {});
-    }));
-    m_rootLayout->addWidget(makePinnedButton(icons::files(28), "Files", []() {
+    }), 0, Qt::AlignVCenter);
+    m_rootLayout->addWidget(makePinnedButton(icons::files(34), "Files", []() {
         QProcess::startDetached("python3", {"/opt/coustom-os/de/filemanager.py"});
-    }));
-    m_rootLayout->addWidget(makePinnedButton(icons::settings(28), "Settings", []() {
+    }), 0, Qt::AlignVCenter);
+    m_rootLayout->addWidget(makePinnedButton(icons::browser(34), "Browser", []() {
+        QProcess::startDetached("falkon", {});
+    }), 0, Qt::AlignVCenter);
+    m_rootLayout->addWidget(makePinnedButton(icons::settings(34), "Settings", []() {
         QProcess::startDetached("python3", {"/opt/coustom-os/de/settings.py"});
-    }));
+    }), 0, Qt::AlignVCenter);
 
     m_sep = new QFrame();
-    m_sep->setFixedSize(1, 28);
-    m_sep->setStyleSheet("background: rgba(255, 255, 255, 36); border: none;");
+    m_sep->setFixedSize(1, 30);
+    m_sep->setStyleSheet("background: rgba(255, 255, 255, 38); border: none;");
     m_sep->hide();
-    m_rootLayout->addWidget(m_sep);
+    m_rootLayout->addWidget(m_sep, 0, Qt::AlignVCenter);
 
     auto* winHost = new QWidget();
     m_windowsLayout = new QHBoxLayout(winHost);
     m_windowsLayout->setContentsMargins(0, 0, 0, 0);
-    m_windowsLayout->setSpacing(5);
-    m_rootLayout->addWidget(winHost);
+    m_windowsLayout->setSpacing(6);
+    m_rootLayout->addWidget(winHost, 0, Qt::AlignVCenter);
+
+    auto* rightSep = new QFrame();
+    rightSep->setFixedSize(1, 24);
+    rightSep->setStyleSheet("background: rgba(255, 255, 255, 28); border: none;");
+    m_rootLayout->addWidget(rightSep, 0, Qt::AlignVCenter);
+
+    m_rootLayout->addWidget(makePinnedButton(
+        icons::lock(QColor(m_pal.fgMuted), 18), "Lock Screen",
+        [this]() { emit lockClicked(); }, 18), 0, Qt::AlignVCenter);
 
     reposition();
 }
 
 QWidget* DockBar::makePinnedButton(const QIcon& icon, const QString& tip,
-                                   const std::function<void()>& onClick) {
+                                   const std::function<void()>& onClick, int iconPx) {
     auto* btn = new QPushButton();
     btn->setIcon(icon);
-    btn->setIconSize(QSize(28, 28));
-    btn->setFixedSize(42, 42);
+    btn->setIconSize(QSize(iconPx, iconPx));
+    btn->setFixedSize(44, 44);
     btn->setToolTip(tip);
     btn->setCursor(Qt::PointingHandCursor);
     btn->setStyleSheet(
         "QPushButton {"
         "  background: transparent;"
-        "  border: none;"
-        "  border-radius: 12px;"
+        "  border: 1px solid transparent;"
+        "  border-radius: 13px;"
         "}"
         "QPushButton:hover {"
-        "  background: rgba(125, 207, 255, 40);"
+        "  background: rgba(255, 255, 255, 24);"
+        "  border: 1px solid rgba(125, 207, 255, 90);"
         "}");
     connect(btn, &QPushButton::clicked, this, onClick);
     return btn;
@@ -94,15 +110,15 @@ void DockBar::setWindows(const QVector<ewmh::WindowInfo>& windows) {
     for (const auto& w : windows) {
         auto* cell = new QWidget();
         auto* v = new QVBoxLayout(cell);
-        v->setContentsMargins(0, 0, 0, 0);
-        v->setSpacing(2);
+        v->setContentsMargins(0, 2, 0, 0);
+        v->setSpacing(3);
 
         const QString label = w.title.length() > 16 ? w.title.left(14) + "…" : w.title;
-        auto* btn = new QPushButton(label);
-        btn->setIcon(icons::appBadge(w.title, "", 20));
-        btn->setIconSize(QSize(18, 18));
-        btn->setFixedHeight(34);
-        btn->setMaximumWidth(160);
+        auto* btn = new QPushButton(" " + label);
+        btn->setIcon(icons::appIcon(w.title, "", "", 22));
+        btn->setIconSize(QSize(20, 20));
+        btn->setFixedHeight(36);
+        btn->setMaximumWidth(168);
         btn->setToolTip(w.title);
         btn->setCursor(Qt::PointingHandCursor);
         btn->setStyleSheet(QStringLiteral(
@@ -110,33 +126,36 @@ void DockBar::setWindows(const QVector<ewmh::WindowInfo>& windows) {
             "  background: %1;"
             "  color: %2;"
             "  border: 1px solid %3;"
-            "  border-radius: 10px;"
-            "  padding: 0 10px 0 6px;"
+            "  border-radius: 11px;"
+            "  padding: 0 11px 0 7px;"
             "  font-size: 9pt;"
+            "  font-weight: %4;"
             "}"
             "QPushButton:hover {"
-            "  background: rgba(125, 207, 255, 52);"
+            "  background: rgba(125, 207, 255, 58);"
+            "  border-color: rgba(125, 207, 255, 130);"
             "}")
-            .arg(w.active ? "rgba(125, 207, 255, 48)" : "rgba(255, 255, 255, 16)")
+            .arg(w.active ? "rgba(125, 207, 255, 48)" : "rgba(255, 255, 255, 14)")
             .arg(m_pal.fg)
-            .arg(w.active ? "rgba(125, 207, 255, 110)" : "rgba(255, 255, 255, 18)"));
+            .arg(w.active ? "rgba(125, 207, 255, 125)" : "rgba(255, 255, 255, 20)")
+            .arg(w.active ? "600" : "400"));
         const quint64 wid = w.id;
         connect(btn, &QPushButton::clicked, this, [this, wid]() { emit windowActivated(wid); });
         v->addWidget(btn);
 
-        // macOS-style glowing dot under running/active window.
         auto* dotRow = new QHBoxLayout();
         dotRow->setContentsMargins(0, 0, 0, 0);
         dotRow->addStretch(1);
         auto* dot = new QFrame();
-        dot->setFixedSize(w.active ? 14 : 5, 4);
-        dot->setStyleSheet(QStringLiteral("background: %1; border-radius: 2px; border: none;")
-                               .arg(w.active ? m_pal.accent : m_pal.fgDim));
+        dot->setFixedSize(w.active ? 18 : 5, 3);
+        dot->setStyleSheet(w.active
+            ? "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7dcfff, stop:1 #bb9af7); border-radius: 2px; border: none;"
+            : "background: rgba(200, 210, 240, 110); border-radius: 2px; border: none;");
         dotRow->addWidget(dot);
         dotRow->addStretch(1);
         v->addLayout(dotRow);
 
-        m_windowsLayout->addWidget(cell);
+        m_windowsLayout->addWidget(cell, 0, Qt::AlignVCenter);
     }
 
     reposition();
@@ -145,14 +164,36 @@ void DockBar::setWindows(const QVector<ewmh::WindowInfo>& windows) {
 void DockBar::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    p.setBrush(QColor(18, 22, 36, 218));
-    QLinearGradient border(0, 0, width(), height());
-    border.setColorAt(0.0, QColor(125, 207, 255, 90));
-    border.setColorAt(0.5, QColor(255, 255, 255, 40));
-    border.setColorAt(1.0, QColor(187, 154, 247, 90));
-    p.setPen(QPen(border, 1.0));
-    p.drawRoundedRect(r, m_pal.radiusLg, m_pal.radiusLg);
+
+    const QRectF pill = QRectF(rect()).adjusted(kShadowPad, kShadowPad, -kShadowPad, -2.0);
+
+    // Layered ambient shadow halo (floating macOS depth).
+    for (int i = 4; i >= 1; --i) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(2, 4, 10, 16 + (4 - i) * 10));
+        p.drawRoundedRect(pill.adjusted(-i * 1.8, -i * 0.8 + 2.0, i * 1.8, i * 1.6),
+                          m_pal.radiusLg + i * 1.5, m_pal.radiusLg + i * 1.5);
+    }
+
+    // Multi-stop dark glass body.
+    QLinearGradient glass(0, pill.top(), 0, pill.bottom());
+    glass.setColorAt(0.0, QColor(28, 34, 56, 224));
+    glass.setColorAt(0.45, QColor(17, 21, 36, 222));
+    glass.setColorAt(1.0, QColor(12, 15, 27, 232));
+    p.setBrush(glass);
+
+    // Gradient glass rim (Garuda cyan -> neutral -> violet).
+    QLinearGradient rim(pill.left(), pill.top(), pill.right(), pill.bottom());
+    rim.setColorAt(0.0, QColor(125, 207, 255, 130));
+    rim.setColorAt(0.5, QColor(255, 255, 255, 58));
+    rim.setColorAt(1.0, QColor(187, 154, 247, 130));
+    p.setPen(QPen(rim, 1.1));
+    p.drawRoundedRect(pill, 20, 20);
+
+    // Crisp inner top specular highlight line.
+    p.setPen(QPen(QColor(255, 255, 255, 55), 0.9));
+    p.drawLine(QPointF(pill.left() + 20, pill.top() + 1.0),
+               QPointF(pill.right() - 20, pill.top() + 1.0));
 }
 
 void DockBar::applyDockHints(bool sendMessage) {
@@ -172,16 +213,16 @@ void DockBar::applyDockHints(bool sendMessage) {
 void DockBar::reposition() {
     if (m_rootLayout) m_rootLayout->activate();
     const int targetW = qMax(sizeHint().width(), minimumSizeHint().width());
-    const int targetH = m_pal.dockHeight;
+    const int targetH = m_pal.dockHeight + kShadowPad + 8;
     resize(targetW, targetH);
     if (QScreen* s = QApplication::primaryScreen()) {
         const QRect g = s->geometry();
         const int x = g.x() + (g.width() - targetW) / 2;
-        const int y = g.y() + g.height() - targetH - m_pal.dockMargin;
+        const int y = g.y() + g.height() - targetH - m_pal.dockMargin + 2;
         setGeometry(x, y, targetW, targetH);
         if (m_ewmh && m_ewmh->isValid() && winId()) {
             applyDockHints(true);
-            m_ewmh->setStrut(static_cast<quint64>(winId()), 0, height() + m_pal.dockMargin, g.x(), g.width());
+            m_ewmh->setStrut(static_cast<quint64>(winId()), 0, m_pal.dockHeight + m_pal.dockMargin, g.x(), g.width());
         }
     }
     raise();

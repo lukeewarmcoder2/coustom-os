@@ -20,6 +20,7 @@ public:
 
 signals:
     void launcherClicked();
+    void lockClicked();
     void windowActivated(quint64 wid);
 
 protected:
@@ -29,7 +30,8 @@ protected:
 private:
     void applyDockHints(bool sendMessage);
     void reposition();
-    QWidget* makePinnedButton(const QIcon& icon, const QString& tip, const std::function<void()>& onClick);
+    QWidget* makePinnedButton(const QIcon& icon, const QString& tip,
+                              const std::function<void()>& onClick, int iconPx = 32);
 
     ewmh::EwmhManager* m_ewmh = nullptr;
     theme::Palette m_pal;
