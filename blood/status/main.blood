@@ -431,13 +431,49 @@ pub fn set_connection_state(name: str, up: bool) -> Option<str> needs { std.sys.
     }
 }
 
-/// Queries active connection and Wi-Fi radio state via `nmcli`.
+priv fn build_cmd(program: str, args: [str], timeout_ns: u64) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, timeout_ns)
+    cmd
+}
+
+priv fn outcome_of(out: std.sys.Output) -> CmdOutcome {
+    if out.timed_out {
+        return .TimedOut
+    }
+    match out.status {
+        .Code { code } => {
+            if code == 0 {
+                .Ok(out.stdout.clone())
+            } else {
+                .Failed(out.stderr.trim())
+            }
+        },
+        _ => .Failed(out.stderr.trim()),
+    }
+}
+
+/// Queries active connection and Wi-Fi radio state in parallel via `nmcli`.
 pub fn collect_network() -> NetworkStatus needs { std.sys.Process } {
-    let stdout = match run_cmd(
-        "nmcli",
-        ["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"],
-        NET_TIMEOUT_NS,
-    ) {
+    let cmds: Vec<std.sys.Command> = [
+        build_cmd("nmcli", ["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"], NET_TIMEOUT_NS),
+        build_cmd("nmcli", ["radio", "wifi"], NET_TIMEOUT_NS),
+    ]
+    let outputs = std.sys.run_batch(cmds, 2) catch {
+        std.sys.IoError { kind, .. } => match kind {
+            .NotFound => return unavailable_network("nmcli not installed"),
+            .TimedOut => return unavailable_network("nmcli timed out"),
+            _ => return unavailable_network(kind.message()),
+        },
+    }
+    let dev_out = outputs.get_view(0)
+    let .Some(dev_res) = dev_out else {
+        return unavailable_network("nmcli returned no output")
+    }
+    let stdout = match outcome_of(dev_res) {
         .Ok(s) => s,
         .NotFound => return unavailable_network("nmcli not installed"),
         .TimedOut => return unavailable_network("nmcli timed out"),
@@ -451,17 +487,21 @@ pub fn collect_network() -> NetworkStatus needs { std.sys.Process } {
     let wifi_available = parsed.has_wifi
     let wifi_enabled = false
     if parsed.has_wifi {
-        match run_cmd("nmcli", ["radio", "wifi"], NET_TIMEOUT_NS) {
-            .Ok(w_out) => {
-                if parse_nmcli_wifi_enabled(w_out) is .Some(enabled) {
-                    wifi_enabled = enabled
-                } else {
+        if outputs.get_view(1) is .Some(w_res) {
+            match outcome_of(w_res) {
+                .Ok(w_out) => {
+                    if parse_nmcli_wifi_enabled(w_out) is .Some(enabled) {
+                        wifi_enabled = enabled
+                    } else {
+                        wifi_available = false
+                    }
+                },
+                _ => {
                     wifi_available = false
-                }
-            },
-            _ => {
-                wifi_available = false
-            },
+                },
+            }
+        } else {
+            wifi_available = false
         }
     }
 
