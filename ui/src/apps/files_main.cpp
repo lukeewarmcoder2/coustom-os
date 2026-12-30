@@ -16,6 +16,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeDatabase>
+#include <QPainter>
+#include <QPixmap>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
@@ -23,7 +25,6 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QWidget>
-#include <algorithm>
 
 using namespace coustom;
 
@@ -35,12 +36,50 @@ QString formatBytes(qint64 bytes) {
     const char* units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
     double v = static_cast<double>(bytes);
     int idx = 0;
-    while (v >= k && idx < 4) {
-        v /= k;
-        ++idx;
-    }
+    while (v >= k && idx < 4) { v /= k; ++idx; }
     return idx == 0 ? QStringLiteral("%1 B").arg(bytes)
                     : QStringLiteral("%1 %2").arg(v, 0, 'f', 1).arg(units[idx]);
+}
+
+// Handcrafted colored squircle badge icon for sidebar places & file extensions.
+QIcon tinyBadge(const QColor& c1, const QColor& c2, const QString& glyph, int size = 20) {
+    QPixmap pm(size * 2, size * 2);
+    pm.fill(Qt::transparent);
+    pm.setDevicePixelRatio(2.0);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QRectF r(1, 1, size - 2, size - 2);
+    QLinearGradient g(0, 0, size, size);
+    g.setColorAt(0.0, c1);
+    g.setColorAt(1.0, c2);
+    p.setPen(QPen(QColor(255, 255, 255, 65), 0.75));
+    p.setBrush(g);
+    const qreal rad = size * design::kSquircleRatio;
+    p.drawRoundedRect(r, rad, rad);
+    QFont f = p.font();
+    f.setBold(true);
+    f.setPixelSize(glyph.size() > 2 ? qRound(size * 0.30) : qRound(size * 0.42));
+    p.setFont(f);
+    p.setPen(QColor("#f5f7ff"));
+    p.drawText(r, Qt::AlignCenter, glyph);
+    return QIcon(pm);
+}
+
+QIcon fileIconFor(const QFileInfo& info) {
+    if (info.isDir()) return icons::files(22);
+    const QString ext = info.suffix().toLower();
+    if (ext == "bl" || ext == "cpp" || ext == "hpp" || ext == "c" || ext == "h" || ext == "rs")
+        return tinyBadge(QColor("#7c4dff"), QColor("#3f2b75"), ext.toUpper().left(2), 22);
+    if (ext == "py") return tinyBadge(QColor("#4c9eff"), QColor("#2a5496"), "PY", 22);
+    if (ext == "sh" || ext == "bash") return tinyBadge(QColor("#2ac3de"), QColor("#185a6b"), "SH", 22);
+    if (ext == "md" || ext == "txt" || ext == "log") return tinyBadge(QColor("#6b8ef2"), QColor("#2d437a"), "MD", 22);
+    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg")
+        return tinyBadge(QColor("#73daca"), QColor("#1d6f6a"), "IM", 22);
+    if (ext == "iso" || ext == "zip" || ext == "tar" || ext == "gz" || ext == "xz" || ext == "zst")
+        return tinyBadge(QColor("#e0af68"), QColor("#8f5d22"), "AR", 22);
+    if (ext == "json" || ext == "yaml" || ext == "yml" || ext == "ini" || ext == "conf" || ext == "xml")
+        return tinyBadge(QColor("#f7768e"), QColor("#7c2f44"), "CF", 22);
+    return tinyBadge(QColor("#445075"), QColor("#252d46"), "•", 22);
 }
 
 bool copyPathRecursive(const QString& src, const QString& dst) {
@@ -66,73 +105,83 @@ public:
         setStyleSheet(design::appStyleSheet(cfg.accent));
         setWindowTitle("Files — Coustom OS");
         setWindowIcon(icons::files(32));
-        resize(980, 620);
+        resize(1020, 650);
 
         auto* root = new QHBoxLayout(this);
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
 
-        // --- Frosted Sidebar ---
+        // --- Sidebar (L1 navigation rail) ---
         auto* side = new QWidget();
         side->setObjectName("Sidebar");
-        side->setFixedWidth(212);
+        side->setFixedWidth(224);
         auto* sLay = new QVBoxLayout(side);
-        sLay->setContentsMargins(12, 16, 12, 16);
+        sLay->setContentsMargins(14, 18, 14, 16);
         sLay->setSpacing(4);
 
         auto* brandRow = new QHBoxLayout();
+        brandRow->setSpacing(10);
         auto* brandIco = new QLabel();
-        brandIco->setPixmap(icons::files(22).pixmap(22, 22));
+        brandIco->setPixmap(icons::files(28).pixmap(28, 28));
         brandRow->addWidget(brandIco);
         auto* brandTxt = new QLabel("Files");
-        brandTxt->setObjectName("CardTitle");
+        brandTxt->setStyleSheet("font-size: 17px; font-weight: 700; color: #e8ecf8;");
         brandRow->addWidget(brandTxt);
         brandRow->addStretch(1);
         sLay->addLayout(brandRow);
-        sLay->addSpacing(12);
+        sLay->addSpacing(14);
 
-        auto* placesLbl = new QLabel("PLACES");
+        auto* placesLbl = new QLabel("FAVORITES");
         placesLbl->setObjectName("Overline");
-        placesLbl->setContentsMargins(8, 0, 0, 4);
+        placesLbl->setContentsMargins(8, 0, 0, 6);
         sLay->addWidget(placesLbl);
 
         const QString home = QDir::homePath();
-        const QList<QPair<QString, QString>> places = {
-            {"Home", home},
-            {"Desktop", home + "/Desktop"},
-            {"Documents", home + "/Documents"},
-            {"Downloads", home + "/Downloads"},
-            {"Pictures", home + "/Pictures"},
-            {"Music", home + "/Music"},
-            {"Root (/)", "/"},
+        struct PlaceSpec { QString label; QString path; QColor c1; QColor c2; QString g; };
+        const QVector<PlaceSpec> places = {
+            {"Home",      home,                "#7dcfff", "#3366cc", "H"},
+            {"Desktop",   home + "/Desktop",   "#7aa2f7", "#3d4fa8", "D"},
+            {"Documents", home + "/Documents", "#c0a3f9", "#5c3b9c", "T"},
+            {"Downloads", home + "/Downloads", "#73daca", "#1d7a6e", "↓"},
+            {"Pictures",  home + "/Pictures",  "#e0af68", "#9c6322", "P"},
+            {"Music",     home + "/Music",     "#f7768e", "#8e304e", "♪"},
+            {"Root (/)",  "/",                 "#667091", "#313850", "/"},
         };
-        for (const auto& [label, path] : places) {
-            auto* b = new QPushButton(label);
+        for (const auto& sp : places) {
+            auto* b = new QPushButton("  " + sp.label);
             b->setObjectName("NavItem");
+            b->setIcon(tinyBadge(sp.c1, sp.c2, sp.g, 20));
+            b->setIconSize(QSize(20, 20));
             b->setCheckable(true);
             b->setCursor(Qt::PointingHandCursor);
-            connect(b, &QPushButton::clicked, this, [this, path]() {
-                if (!QDir(path).exists()) QDir().mkpath(path);
-                navigate(path);
+            const QString target = sp.path;
+            connect(b, &QPushButton::clicked, this, [this, target]() {
+                if (!QDir(target).exists()) QDir().mkpath(target);
+                navigate(target);
             });
             sLay->addWidget(b);
-            m_placeButtons.push_back({b, path});
+            m_placeButtons.push_back({b, sp.path});
         }
 
         sLay->addStretch(1);
 
-        // Disk usage card
-        auto* diskCard = new QFrame();
-        diskCard->setObjectName("Card");
+        // Handcrafted elevated Storage Gauge Card
+        auto* diskCard = new design::GlassCard(14);
         auto* dLay = new QVBoxLayout(diskCard);
-        dLay->setContentsMargins(12, 10, 12, 10);
+        dLay->setContentsMargins(14, 12, 14, 12);
         dLay->setSpacing(6);
-        auto* dHead = new QLabel("Storage");
+        auto* dTop = new QHBoxLayout();
+        auto* dHead = new QLabel("STORAGE");
         dHead->setObjectName("Overline");
-        dLay->addWidget(dHead);
+        dTop->addWidget(dHead);
+        dTop->addStretch(1);
+        m_diskPctLbl = new QLabel("--");
+        m_diskPctLbl->setStyleSheet("color: #7dcfff; font-size: 11px; font-weight: 700;");
+        dTop->addWidget(m_diskPctLbl);
+        dLay->addLayout(dTop);
         m_diskBar = new QProgressBar();
         m_diskBar->setTextVisible(false);
-        m_diskBar->setFixedHeight(6);
+        m_diskBar->setFixedHeight(7);
         dLay->addWidget(m_diskBar);
         m_diskLbl = new QLabel();
         m_diskLbl->setObjectName("Muted");
@@ -141,7 +190,7 @@ public:
 
         root->addWidget(side);
 
-        // --- Main Pane ---
+        // --- Main Pane (L2 canvas) ---
         auto* main = new QWidget();
         auto* mLay = new QVBoxLayout(main);
         mLay->setContentsMargins(0, 0, 0, 0);
@@ -166,18 +215,18 @@ public:
         tLay->addWidget(m_fwdBtn);
         tLay->addWidget(m_upBtn);
 
-        m_pathEdit = new QLineEdit();
-        m_pathEdit->setPlaceholderText("Path…");
-        connect(m_pathEdit, &QLineEdit::returnPressed, this, [this]() {
-            const QString target = m_pathEdit->text().trimmed();
-            if (QDir(target).exists()) navigate(QDir(target).absolutePath());
-            else m_pathEdit->setText(m_current);
-        });
-        tLay->addWidget(m_pathEdit, 1);
+        // Recessed Breadcrumb Bar (click any segment!)
+        auto* crumbFrame = new QFrame();
+        crumbFrame->setStyleSheet(
+            "QFrame { background: #0a0d16; border: 1px solid rgba(255,255,255,24); border-radius: 9px; }");
+        m_crumbLayout = new QHBoxLayout(crumbFrame);
+        m_crumbLayout->setContentsMargins(8, 2, 8, 2);
+        m_crumbLayout->setSpacing(2);
+        tLay->addWidget(crumbFrame, 1);
 
         m_filter = new QLineEdit();
         m_filter->setPlaceholderText("Filter…");
-        m_filter->setFixedWidth(152);
+        m_filter->setFixedWidth(156);
         m_filter->addAction(icons::search(QColor(design::kFgMuted), 14), QLineEdit::LeadingPosition);
         connect(m_filter, &QLineEdit::textChanged, this, [this]() { refresh(); });
         tLay->addWidget(m_filter);
@@ -197,43 +246,53 @@ public:
 
         mLay->addWidget(bar);
 
-        // Table view inside padded container
+        // Content area
         auto* bodyWrap = new QWidget();
         auto* bLay = new QVBoxLayout(bodyWrap);
-        bLay->setContentsMargins(16, 14, 16, 14);
+        bLay->setContentsMargins(18, 14, 18, 12);
+        bLay->setSpacing(10);
+
         m_table = new QTableWidget(0, 4);
-        m_table->setHorizontalHeaderLabels({"Name", "Size", "Modified", "Type"});
+        m_table->setHorizontalHeaderLabels({"NAME", "SIZE", "MODIFIED", "KIND"});
         m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
         m_table->setSelectionMode(QAbstractItemView::SingleSelection);
         m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         m_table->setAlternatingRowColors(true);
         m_table->verticalHeader()->hide();
         m_table->setShowGrid(false);
+        m_table->setIconSize(QSize(22, 22));
         m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
         m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
         m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
         m_table->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { openRow(row); });
+        connect(m_table, &QTableWidget::currentCellChanged, this, [this](int, int, int, int) { updateInspector(); });
         connect(m_table, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
             showContextMenu(pos);
         });
-        bLay->addWidget(m_table);
-        mLay->addWidget(bodyWrap, 1);
+        bLay->addWidget(m_table, 1);
 
-        auto* status = new QFrame();
-        status->setObjectName("StatusBar");
-        auto* stLay = new QHBoxLayout(status);
-        stLay->setContentsMargins(16, 6, 16, 6);
-        m_statusLbl = new QLabel();
-        m_statusLbl->setObjectName("Muted");
+        // Live Inspector Card strip at bottom
+        auto* inspector = new design::GlassCard(12);
+        auto* iLay = new QHBoxLayout(inspector);
+        iLay->setContentsMargins(14, 9, 14, 9);
+        iLay->setSpacing(12);
+        m_inspIcon = new QLabel();
+        m_inspIcon->setFixedSize(26, 26);
+        iLay->addWidget(m_inspIcon);
+        m_inspTitle = new QLabel();
+        m_inspTitle->setStyleSheet("font-weight: 600; color: #e8ecf8;");
+        iLay->addWidget(m_inspTitle);
+        m_inspMeta = new QLabel();
+        m_inspMeta->setObjectName("Muted");
+        iLay->addWidget(m_inspMeta, 1);
         m_clipLbl = new QLabel();
-        m_clipLbl->setObjectName("Muted");
-        stLay->addWidget(m_statusLbl);
-        stLay->addStretch(1);
-        stLay->addWidget(m_clipLbl);
-        mLay->addWidget(status);
+        m_clipLbl->setStyleSheet("color: #7dcfff; font-size: 12px; font-weight: 600;");
+        iLay->addWidget(m_clipLbl);
+        bLay->addWidget(inspector);
 
+        mLay->addWidget(bodyWrap, 1);
         root->addWidget(main, 1);
 
         navigate(QDir(startPath).exists() ? QDir(startPath).absolutePath() : home);
@@ -245,8 +304,44 @@ private:
         b->setFixedSize(34, 32);
         b->setToolTip(tip);
         b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet("padding: 0;");
+        b->setStyleSheet("padding: 0; font-size: 14px;");
         return b;
+    }
+
+    void rebuildBreadcrumbs() {
+        while (QLayoutItem* item = m_crumbLayout->takeAt(0)) {
+            if (QWidget* w = item->widget()) w->deleteLater();
+            delete item;
+        }
+        const QStringList parts = m_current.split('/', Qt::SkipEmptyParts);
+        QString acc = "/";
+        auto addSeg = [this](const QString& label, const QString& target, bool last) {
+            auto* btn = new QPushButton(label);
+            btn->setCursor(Qt::PointingHandCursor);
+            btn->setStyleSheet(QStringLiteral(
+                "QPushButton { background: %1; color: %2; border: none; border-radius: 6px; padding: 3px 8px; font-size: 12px; font-weight: %3; }"
+                "QPushButton:hover { background: rgba(125,207,255,34); color: #e8ecf8; }")
+                .arg(last ? "rgba(125,207,255,32)" : "transparent")
+                .arg(last ? "#e8ecf8" : "#8b95b8")
+                .arg(last ? "600" : "500"));
+            connect(btn, &QPushButton::clicked, this, [this, target]() { navigate(target); });
+            m_crumbLayout->addWidget(btn);
+        };
+        if (parts.isEmpty()) {
+            addSeg("/", "/", true);
+        } else {
+            addSeg("/", "/", false);
+            const qsizetype startIdx = qMax<qsizetype>(0, parts.size() - 4);
+            for (qsizetype i = 0; i < parts.size(); ++i) {
+                acc += (acc == "/" ? "" : "/") + parts[i];
+                if (i < startIdx) continue;
+                auto* sep = new QLabel("›");
+                sep->setStyleSheet("color: #667091; padding: 0 2px;");
+                m_crumbLayout->addWidget(sep);
+                addSeg(parts[i], acc, i == parts.size() - 1);
+            }
+        }
+        m_crumbLayout->addStretch(1);
     }
 
     void navigate(const QString& path, bool pushHist = true) {
@@ -256,39 +351,30 @@ private:
             m_history.push_back(m_current);
             m_histIdx = static_cast<int>(m_history.size()) - 1;
         }
-        m_pathEdit->setText(m_current);
         m_backBtn->setEnabled(m_histIdx > 0);
         m_fwdBtn->setEnabled(m_histIdx + 1 < m_history.size());
         for (const auto& [btn, p] : m_placeButtons) {
             btn->setChecked(QDir(p).absolutePath() == m_current);
         }
+        rebuildBreadcrumbs();
         updateStorage();
         refresh();
     }
 
-    void goBack() {
-        if (m_histIdx > 0) {
-            --m_histIdx;
-            navigate(m_history[m_histIdx], false);
-        }
-    }
-
-    void goForward() {
-        if (m_histIdx + 1 < m_history.size()) {
-            ++m_histIdx;
-            navigate(m_history[m_histIdx], false);
-        }
-    }
+    void goBack() { if (m_histIdx > 0) { --m_histIdx; navigate(m_history[m_histIdx], false); } }
+    void goForward() { if (m_histIdx + 1 < m_history.size()) { ++m_histIdx; navigate(m_history[m_histIdx], false); } }
 
     void updateStorage() {
         QStorageInfo st(m_current);
         if (st.isValid() && st.bytesTotal() > 0) {
             const int pct = static_cast<int>(100.0 * (st.bytesTotal() - st.bytesAvailable()) / st.bytesTotal());
             m_diskBar->setValue(qBound(0, pct, 100));
+            m_diskPctLbl->setText(QStringLiteral("%1% used").arg(pct));
             m_diskLbl->setText(QStringLiteral("%1 free of %2")
                                    .arg(formatBytes(st.bytesAvailable()), formatBytes(st.bytesTotal())));
         } else {
             m_diskBar->setValue(0);
+            m_diskPctLbl->setText("--");
             m_diskLbl->setText("Unavailable");
         }
     }
@@ -303,39 +389,54 @@ private:
             if (!filt.isEmpty() && !info.fileName().toLower().contains(filt)) continue;
             m_entries.push_back(info);
         }
-
         QMimeDatabase mime;
         m_table->setRowCount(static_cast<int>(m_entries.size()));
         for (int i = 0; i < m_entries.size(); ++i) {
             const auto& info = m_entries[i];
-            auto* nameItem = new QTableWidgetItem(info.fileName());
-            nameItem->setIcon(info.isDir() ? icons::files(20)
-                                           : icons::editor(20));
+            auto* nameItem = new QTableWidgetItem(" " + info.fileName());
+            nameItem->setIcon(fileIconFor(info));
             auto* sizeItem = new QTableWidgetItem(info.isDir() ? "—" : formatBytes(info.size()));
             sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            auto* modItem = new QTableWidgetItem(info.lastModified().toString("yyyy-MM-dd HH:mm"));
+            auto* modItem = new QTableWidgetItem(info.lastModified().toString("MMM d, yyyy  HH:mm"));
             const QString kind = info.isDir() ? "Folder" : mime.mimeTypeForFile(info).comment();
             auto* typeItem = new QTableWidgetItem(kind.isEmpty() ? "File" : kind);
+            typeItem->setForeground(QColor(design::kFgMuted));
             m_table->setItem(i, 0, nameItem);
             m_table->setItem(i, 1, sizeItem);
             m_table->setItem(i, 2, modItem);
             m_table->setItem(i, 3, typeItem);
-            m_table->setRowHeight(i, 34);
+            m_table->setRowHeight(i, 38);
         }
-
-        m_statusLbl->setText(QStringLiteral("%1 item%2  ·  %3")
-                                 .arg(m_entries.size())
-                                 .arg(m_entries.size() == 1 ? "" : "s")
-                                 .arg(m_current));
+        if (!m_entries.isEmpty()) m_table->setCurrentCell(0, 0);
+        updateInspector();
         m_clipLbl->setText(m_clipPath.isEmpty()
             ? ""
             : QStringLiteral("%1: %2").arg(m_clipCut ? "Cut" : "Copied", QFileInfo(m_clipPath).fileName()));
     }
 
+    void updateInspector() {
+        const QFileInfo info = selectedInfo();
+        if (!info.exists()) {
+            m_inspIcon->setPixmap(icons::files(24).pixmap(24, 24));
+            m_inspTitle->setText(QFileInfo(m_current).fileName().isEmpty() ? "/" : QFileInfo(m_current).fileName());
+            m_inspMeta->setText(QStringLiteral("  %1 item%2").arg(m_entries.size()).arg(m_entries.size() == 1 ? "" : "s"));
+            return;
+        }
+        m_inspIcon->setPixmap(fileIconFor(info).pixmap(24, 24));
+        m_inspTitle->setText(info.fileName());
+        const QString perms = QStringLiteral("%1%2%3")
+            .arg(info.isReadable() ? "r" : "-")
+            .arg(info.isWritable() ? "w" : "-")
+            .arg(info.isExecutable() ? "x" : "-");
+        m_inspMeta->setText(QStringLiteral("  ·  %1  ·  %2  ·  Modified %3")
+                                .arg(info.isDir() ? "Folder" : formatBytes(info.size()))
+                                .arg(perms)
+                                .arg(info.lastModified().toString("MMM d, HH:mm")));
+    }
+
     QFileInfo selectedInfo() const {
         const int row = m_table->currentRow();
-        if (row < 0 || row >= m_entries.size()) return {};
-        return m_entries[row];
+        return (row >= 0 && row < m_entries.size()) ? m_entries[row] : QFileInfo();
     }
 
     void openRow(int row) {
@@ -349,9 +450,7 @@ private:
         bool ok = false;
         const QString name = QInputDialog::getText(this, "New Folder", "Folder name:", QLineEdit::Normal, "New Folder", &ok);
         if (!ok || name.trimmed().isEmpty()) return;
-        if (!QDir(m_current).mkdir(name.trimmed())) {
-            QMessageBox::warning(this, "New Folder", "Could not create folder.");
-        }
+        if (!QDir(m_current).mkdir(name.trimmed())) QMessageBox::warning(this, "New Folder", "Could not create folder.");
         refresh();
     }
 
@@ -361,33 +460,20 @@ private:
         if (info.exists()) {
             connect(menu.addAction("Open"), &QAction::triggered, this, [this]() { openRow(m_table->currentRow()); });
             menu.addSeparator();
-            connect(menu.addAction("Copy"), &QAction::triggered, this, [this, info]() {
-                m_clipPath = info.absoluteFilePath();
-                m_clipCut = false;
-                refresh();
-            });
-            connect(menu.addAction("Cut"), &QAction::triggered, this, [this, info]() {
-                m_clipPath = info.absoluteFilePath();
-                m_clipCut = true;
-                refresh();
-            });
+            connect(menu.addAction("Copy"), &QAction::triggered, this, [this, info]() { m_clipPath = info.absoluteFilePath(); m_clipCut = false; refresh(); });
+            connect(menu.addAction("Cut"), &QAction::triggered, this, [this, info]() { m_clipPath = info.absoluteFilePath(); m_clipCut = true; refresh(); });
             connect(menu.addAction("Rename…"), &QAction::triggered, this, [this, info]() {
                 bool ok = false;
                 const QString n = QInputDialog::getText(this, "Rename", "New name:", QLineEdit::Normal, info.fileName(), &ok);
                 if (!ok || n.trimmed().isEmpty() || n == info.fileName()) return;
-                const QString dst = QDir(m_current).filePath(n.trimmed());
-                if (!QFile::rename(info.absoluteFilePath(), dst)) {
+                if (!QFile::rename(info.absoluteFilePath(), QDir(m_current).filePath(n.trimmed())))
                     QMessageBox::warning(this, "Rename", "Could not rename item.");
-                }
                 refresh();
             });
             connect(menu.addAction("Delete"), &QAction::triggered, this, [this, info]() {
-                const auto reply = QMessageBox::question(
-                    this, "Delete", QStringLiteral("Permanently delete \"%1\"?").arg(info.fileName()),
-                    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
-                if (reply != QMessageBox::Yes) return;
-                bool ok = info.isDir() ? QDir(info.absoluteFilePath()).removeRecursively()
-                                       : QFile::remove(info.absoluteFilePath());
+                if (QMessageBox::question(this, "Delete", QStringLiteral("Permanently delete \"%1\"?").arg(info.fileName()),
+                        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+                bool ok = info.isDir() ? QDir(info.absoluteFilePath()).removeRecursively() : QFile::remove(info.absoluteFilePath());
                 if (!ok) QMessageBox::warning(this, "Delete", "Could not delete item.");
                 refresh();
             });
@@ -396,18 +482,13 @@ private:
         QAction* pasteAct = menu.addAction("Paste");
         pasteAct->setEnabled(!m_clipPath.isEmpty() && QFileInfo::exists(m_clipPath));
         connect(pasteAct, &QAction::triggered, this, [this]() {
-            const QString base = QFileInfo(m_clipPath).fileName();
-            const QString dst = QDir(m_current).filePath(base);
-            if (dst == m_clipPath && m_clipCut) { m_clipPath.clear(); refresh(); return; }
+            const QString dst = QDir(m_current).filePath(QFileInfo(m_clipPath).fileName());
             bool ok = false;
             if (m_clipCut) {
                 ok = QFile::rename(m_clipPath, dst);
                 if (!ok) {
                     ok = copyPathRecursive(m_clipPath, dst);
-                    if (ok) {
-                        if (QFileInfo(m_clipPath).isDir()) QDir(m_clipPath).removeRecursively();
-                        else QFile::remove(m_clipPath);
-                    }
+                    if (ok) { if (QFileInfo(m_clipPath).isDir()) QDir(m_clipPath).removeRecursively(); else QFile::remove(m_clipPath); }
                 }
                 if (ok) m_clipPath.clear();
             } else {
@@ -428,15 +509,18 @@ private:
     int m_histIdx = -1;
     QVector<QFileInfo> m_entries;
     QVector<QPair<QPushButton*, QString>> m_placeButtons;
-    QLineEdit* m_pathEdit = nullptr;
+    QHBoxLayout* m_crumbLayout = nullptr;
     QLineEdit* m_filter = nullptr;
     QPushButton* m_backBtn = nullptr;
     QPushButton* m_fwdBtn = nullptr;
     QPushButton* m_upBtn = nullptr;
     QTableWidget* m_table = nullptr;
     QProgressBar* m_diskBar = nullptr;
+    QLabel* m_diskPctLbl = nullptr;
     QLabel* m_diskLbl = nullptr;
-    QLabel* m_statusLbl = nullptr;
+    QLabel* m_inspIcon = nullptr;
+    QLabel* m_inspTitle = nullptr;
+    QLabel* m_inspMeta = nullptr;
     QLabel* m_clipLbl = nullptr;
     QString m_clipPath;
     bool m_clipCut = false;
@@ -447,8 +531,7 @@ private:
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Files");
-    const QString start = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::homePath();
-    FilesWindow win(start);
+    FilesWindow win(argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::homePath());
     win.show();
     return app.exec();
 }

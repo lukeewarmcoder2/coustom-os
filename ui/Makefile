@@ -52,22 +52,22 @@ build/moc_%.o: build/moc_%.cpp | build
 $(SHELL_TARGET): $(OBJECTS)
 	$(CXX) $(OBJECTS) $(LDFLAGS) -o $@
 
-build/coustom-files: src/apps/files_main.cpp $(SHARED_APP_OBJS) | build
+build/coustom-files: src/apps/files_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
-build/coustom-settings: src/apps/settings_main.cpp $(SHARED_APP_OBJS) | build
+build/coustom-settings: src/apps/settings_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
-build/coustom-monitor: src/apps/monitor_main.cpp $(SHARED_APP_OBJS) | build
+build/coustom-monitor: src/apps/monitor_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
-build/coustom-notes: src/apps/notes_main.cpp $(SHARED_APP_OBJS) | build
+build/coustom-notes: src/apps/notes_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
-build/coustom-calc: src/apps/calc_main.cpp $(SHARED_APP_OBJS) | build
+build/coustom-calc: src/apps/calc_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
-build/coustom-about: src/apps/about_main.cpp $(SHARED_APP_OBJS) | build
+build/coustom-about: src/apps/about_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
 clean:

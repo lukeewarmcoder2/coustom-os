@@ -19,7 +19,6 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QProcess>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
@@ -45,14 +44,14 @@ QByteArray runSyncJson(const QString& bin, const QStringList& args) {
     return p.readAllStandardOutput();
 }
 
-class WallpaperPreview : public QFrame {
+// Live miniature Coustom OS desktop preview reflecting chosen wallpaper & accent color.
+class MiniDesktopPreview : public QFrame {
 public:
-    WallpaperPreview() {
-        setFixedSize(260, 146);
-        setStyleSheet("border: 1px solid rgba(255,255,255,34); border-radius: 12px;");
+    MiniDesktopPreview() {
+        setFixedSize(296, 174);
     }
-    void setSource(const QString& path) {
-        m_path = path;
+    void setState(const QString& path, const QColor& accent) {
+        m_accent = accent.isValid() ? accent : QColor(design::kAccent);
         m_pm = (!path.isEmpty() && QFileInfo::exists(path)) ? QPixmap(path) : QPixmap();
         update();
     }
@@ -61,58 +60,101 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
         QPainterPath clip;
-        clip.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 11, 11);
+        clip.addRoundedRect(r, 14, 14);
         p.setClipPath(clip);
+
         if (!m_pm.isNull()) {
             const QPixmap sc = m_pm.scaled(size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
             p.drawPixmap((width() - sc.width()) / 2, (height() - sc.height()) / 2, sc);
         } else {
-            QLinearGradient g(0, 0, 0, height());
-            g.setColorAt(0.0, QColor("#060913"));
-            g.setColorAt(0.55, QColor("#121a35"));
-            g.setColorAt(1.0, QColor("#0a0d17"));
-            p.fillRect(rect(), g);
+            // Polar twilight + smooth aurora wave + mountain ridge
+            QLinearGradient sky(0, 0, 0, height());
+            sky.setColorAt(0.0, QColor("#050811"));
+            sky.setColorAt(0.55, QColor("#111a33"));
+            sky.setColorAt(1.0, QColor("#090c17"));
+            p.fillRect(rect(), sky);
+
             QPainterPath aurora;
-            aurora.moveTo(0, height() * 0.58);
-            aurora.cubicTo(width() * 0.35, height() * 0.25, width() * 0.65, height() * 0.52, width(), height() * 0.22);
-            aurora.lineTo(width(), height() * 0.62);
-            aurora.cubicTo(width() * 0.65, height() * 0.72, width() * 0.35, height() * 0.48, 0, height() * 0.78);
+            aurora.moveTo(0, height() * 0.56);
+            aurora.cubicTo(width() * 0.30, height() * 0.22, width() * 0.65, height() * 0.52, width(), height() * 0.20);
+            aurora.lineTo(width(), height() * 0.58);
+            aurora.cubicTo(width() * 0.65, height() * 0.72, width() * 0.35, height() * 0.48, 0, height() * 0.74);
             aurora.closeSubpath();
             QLinearGradient ag(0, 0, width(), height());
-            ag.setColorAt(0.0, QColor(125, 207, 255, 85));
-            ag.setColorAt(0.55, QColor(115, 218, 202, 105));
-            ag.setColorAt(1.0, QColor(187, 154, 247, 90));
+            QColor a0 = m_accent; a0.setAlpha(115);
+            QColor a1 = QColor("#73daca"); a1.setAlpha(95);
+            QColor a2 = QColor("#c0a3f9"); a2.setAlpha(105);
+            ag.setColorAt(0.0, a0);
+            ag.setColorAt(0.55, a1);
+            ag.setColorAt(1.0, a2);
             p.fillPath(aurora, ag);
-            QPainterPath ridge;
-            ridge.moveTo(0, height());
-            ridge.lineTo(0, height() * 0.76);
-            ridge.cubicTo(width() * 0.3, height() * 0.60, width() * 0.6, height() * 0.85, width(), height() * 0.70);
-            ridge.lineTo(width(), height());
-            ridge.closeSubpath();
-            p.fillPath(ridge, QColor("#0c0f1d"));
-            p.setPen(QColor(228, 232, 247, 230));
-            p.drawText(rect().adjusted(0, 0, 0, -14), Qt::AlignCenter, "Aurora Default");
+
+            QPainterPath farRidge;
+            farRidge.moveTo(0, height());
+            farRidge.lineTo(0, height() * 0.74);
+            farRidge.cubicTo(width() * 0.28, height() * 0.56, width() * 0.58, height() * 0.80, width(), height() * 0.66);
+            farRidge.lineTo(width(), height());
+            farRidge.closeSubpath();
+            p.fillPath(farRidge, QColor("#141b33"));
+
+            QPainterPath nearRidge;
+            nearRidge.moveTo(0, height());
+            nearRidge.lineTo(0, height() * 0.84);
+            nearRidge.cubicTo(width() * 0.36, height() * 0.72, width() * 0.70, height() * 0.88, width(), height() * 0.78);
+            nearRidge.lineTo(width(), height());
+            nearRidge.closeSubpath();
+            p.fillPath(nearRidge, QColor("#0a0d18"));
+
+            // Miniature ambient clock
+            p.setPen(QColor(232, 236, 248, 225));
+            QFont tf = p.font(); tf.setPixelSize(22); tf.setWeight(QFont::Light); p.setFont(tf);
+            p.drawText(16, 46, "19:14");
+            tf.setPixelSize(8); tf.setWeight(QFont::Medium); p.setFont(tf);
+            p.setPen(QColor(180, 189, 216, 185));
+            p.drawText(17, 58, "Wednesday · Aurora");
         }
+
+        // Miniature top bar
+        p.fillRect(QRectF(0, 0, width(), 14), QColor(12, 16, 28, 210));
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_accent);
+        p.drawEllipse(QPointF(10, 7), 2.5, 2.5);
+        p.setBrush(QColor(255, 255, 255, 130));
+        p.drawRoundedRect(QRectF(width() * 0.5 - 22, 4, 44, 6), 3, 3);
+
+        // Miniature floating dock reflecting active accent
+        const QRectF dock(width() * 0.5 - 48, height() - 26, 96, 18);
+        p.setBrush(QColor(18, 22, 38, 225));
+        p.setPen(QPen(m_accent, 0.8));
+        p.drawRoundedRect(dock, 6, 6);
+        for (int i = 0; i < 4; ++i) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(i == 0 ? m_accent : (i == 2 ? QColor("#c0a3f9") : QColor(220, 228, 248, 175)));
+            p.drawRoundedRect(QRectF(dock.left() + 10 + i * 20, dock.top() + 4, 10, 10), 3, 3);
+        }
+
         p.setClipping(false);
-        p.setPen(QPen(QColor(125, 207, 255, 85), 1.0));
+        QLinearGradient rim(0, 0, width(), height());
+        rim.setColorAt(0.0, m_accent);
+        rim.setColorAt(1.0, QColor("#c0a3f9"));
+        p.setPen(QPen(rim, 1.4));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 11, 11);
+        p.drawRoundedRect(r, 14, 14);
     }
 
 private:
-    QString m_path;
+    QColor m_accent = QColor(design::kAccent);
     QPixmap m_pm;
 };
 
-QFrame* makeCard(QVBoxLayout** outLay) {
-    auto* card = new QFrame();
-    card->setObjectName("Card");
-    auto* lay = new QVBoxLayout(card);
-    lay->setContentsMargins(20, 16, 20, 16);
-    lay->setSpacing(12);
-    *outLay = lay;
-    return card;
+QFrame* addHairline(QVBoxLayout* lay) {
+    auto* div = new QFrame();
+    div->setFixedHeight(1);
+    div->setStyleSheet("background: rgba(255, 255, 255, 18); border: none;");
+    lay->addWidget(div);
+    return div;
 }
 
 class SettingsWindow : public QWidget {
@@ -122,26 +164,27 @@ public:
         setStyleSheet(design::appStyleSheet(m_cfg.accent));
         setWindowTitle("Settings — Coustom OS");
         setWindowIcon(icons::settings(32));
-        resize(920, 620);
+        resize(940, 640);
 
         auto* root = new QHBoxLayout(this);
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
 
-        // Sidebar
+        // Sidebar (L1 navigation rail)
         auto* side = new QWidget();
         side->setObjectName("Sidebar");
-        side->setFixedWidth(220);
+        side->setFixedWidth(232);
         auto* sLay = new QVBoxLayout(side);
         sLay->setContentsMargins(14, 18, 14, 18);
         sLay->setSpacing(4);
 
         auto* brandRow = new QHBoxLayout();
+        brandRow->setSpacing(10);
         auto* bIco = new QLabel();
-        bIco->setPixmap(icons::settings(24).pixmap(24, 24));
+        bIco->setPixmap(icons::settings(28).pixmap(28, 28));
         brandRow->addWidget(bIco);
         auto* bTxt = new QLabel("Settings");
-        bTxt->setObjectName("CardTitle");
+        bTxt->setStyleSheet("font-size: 17px; font-weight: 700; color: #e8ecf8;");
         brandRow->addWidget(bTxt);
         brandRow->addStretch(1);
         sLay->addLayout(brandRow);
@@ -149,17 +192,17 @@ public:
 
         auto* sec = new QLabel("SYSTEM");
         sec->setObjectName("Overline");
-        sec->setContentsMargins(8, 0, 0, 4);
+        sec->setContentsMargins(8, 0, 0, 6);
         sLay->addWidget(sec);
 
         m_stack = new QStackedWidget();
         struct TabDef { QString key; QString label; QIcon icon; QWidget* page; };
         const QVector<TabDef> tabs = {
-            {"appearance", "Appearance", icons::brandMark(18), buildAppearancePage()},
-            {"display",    "Display",    icons::monitor(18),   buildDisplayPage()},
-            {"network",    "Network",    icons::wifi(QColor(design::kAccent), true, true, 18), buildNetworkPage()},
-            {"sound",      "Sound",      icons::volume(QColor(design::kAccentAlt), 70, false, true, 18), buildSoundPage()},
-            {"about",      "About",      icons::sysinfo(18),   buildAboutPage()},
+            {"appearance", "Appearance", icons::brandMark(22), buildAppearancePage()},
+            {"display",    "Display",    icons::monitor(22),   buildDisplayPage()},
+            {"network",    "Network",    icons::browser(22),   buildNetworkPage()},
+            {"sound",      "Sound",      icons::music(22),     buildSoundPage()},
+            {"about",      "About",      icons::sysinfo(22),   buildAboutPage()},
         };
 
         int startIdx = 0;
@@ -167,7 +210,7 @@ public:
             auto* b = new QPushButton("  " + tabs[i].label);
             b->setObjectName("NavItem");
             b->setIcon(tabs[i].icon);
-            b->setIconSize(QSize(18, 18));
+            b->setIconSize(QSize(22, 22));
             b->setCheckable(true);
             b->setCursor(Qt::PointingHandCursor);
             m_stack->addWidget(tabs[i].page);
@@ -177,27 +220,25 @@ public:
             connect(b, &QPushButton::clicked, this, [this, i]() { selectTab(i); });
         }
         sLay->addStretch(1);
+
+        auto* verLbl = new QLabel("Coustom OS 0.1.0");
+        verLbl->setObjectName("Muted");
+        verLbl->setContentsMargins(8, 0, 0, 0);
+        sLay->addWidget(verLbl);
         root->addWidget(side);
 
-        auto* contentWrap = new QScrollArea();
-        contentWrap->setWidgetResizable(true);
-        contentWrap->setWidget(m_stack);
-        root->addWidget(contentWrap, 1);
+        auto* scroll = new QScrollArea();
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(m_stack);
+        root->addWidget(scroll, 1);
 
-        // Live Blood updates
         connect(&m_blood, &blood::BloodClient::statusUpdated, this, [this](const blood::StatusSnapshot& s) {
             applySound(s.volume);
             applyNetwork(s.network);
         });
-        connect(&m_blood, &blood::BloodClient::volumeChanged, this, [this](const blood::VolumeStatus& v) {
-            applySound(v);
-        });
-        connect(&m_blood, &blood::BloodClient::networkChanged, this, [this](const blood::NetworkStatus& n) {
-            applyNetwork(n);
-        });
-        connect(&m_blood, &blood::BloodClient::sysInfoUpdated, this, [this](const blood::SysInfo& info) {
-            applyAbout(info);
-        });
+        connect(&m_blood, &blood::BloodClient::volumeChanged, this, [this](const blood::VolumeStatus& v) { applySound(v); });
+        connect(&m_blood, &blood::BloodClient::networkChanged, this, [this](const blood::NetworkStatus& n) { applyNetwork(n); });
+        connect(&m_blood, &blood::BloodClient::sysInfoUpdated, this, [this](const blood::SysInfo& info) { applyAbout(info); });
 
         selectTab(startIdx);
         m_blood.refreshStatus();
@@ -229,18 +270,20 @@ private:
 
     QWidget* buildAppearancePage() {
         QVBoxLayout* lay = nullptr;
-        QWidget* page = wrapPage("Appearance", "Personalize wallpaper, accent color, and typography.", &lay);
+        QWidget* page = wrapPage("Appearance", "Live desktop theme, aurora wallpaper, and accent color.", &lay);
 
-        QVBoxLayout* wpLay = nullptr;
-        auto* wpCard = makeCard(&wpLay);
-        auto* wpTitle = new QLabel("Wallpaper");
-        wpTitle->setObjectName("CardTitle");
-        wpLay->addWidget(wpTitle);
+        auto* wpCard = new design::GlassCard(16);
+        auto* wpLay = new QVBoxLayout(wpCard);
+        wpLay->setContentsMargins(20, 18, 20, 18);
+        wpLay->setSpacing(14);
+        auto* wpOver = new QLabel("WALLPAPER");
+        wpOver->setObjectName("Overline");
+        wpLay->addWidget(wpOver);
 
         auto* row = new QHBoxLayout();
-        row->setSpacing(20);
-        m_wpPreview = new WallpaperPreview();
-        m_wpPreview->setSource(m_cfg.wallpaper);
+        row->setSpacing(22);
+        m_wpPreview = new MiniDesktopPreview();
+        m_wpPreview->setState(m_cfg.wallpaper, QColor(m_cfg.accent));
         row->addWidget(m_wpPreview);
 
         auto* right = new QVBoxLayout();
@@ -250,11 +293,10 @@ private:
         pickBtn->setCursor(Qt::PointingHandCursor);
         connect(pickBtn, &QPushButton::clicked, this, [this]() {
             const QString p = QFileDialog::getOpenFileName(
-                this, "Choose Wallpaper", QDir::homePath(),
-                "Images (*.png *.jpg *.jpeg *.bmp *.webp)");
+                this, "Choose Wallpaper", QDir::homePath(), "Images (*.png *.jpg *.jpeg *.bmp *.webp)");
             if (!p.isEmpty()) {
                 m_cfg.wallpaper = p;
-                m_wpPreview->setSource(p);
+                m_wpPreview->setState(p, QColor(m_cfg.accent));
                 m_blood.setConfigValue("wallpaper", p);
             }
         });
@@ -264,13 +306,13 @@ private:
         defBtn->setCursor(Qt::PointingHandCursor);
         connect(defBtn, &QPushButton::clicked, this, [this]() {
             m_cfg.wallpaper.clear();
-            m_wpPreview->setSource("");
+            m_wpPreview->setState("", QColor(m_cfg.accent));
             m_blood.setConfigValue("wallpaper", "");
         });
         right->addWidget(defBtn);
 
         auto* modeRow = new QHBoxLayout();
-        auto* mLbl = new QLabel("Mode");
+        auto* mLbl = new QLabel("Scaling");
         mLbl->setObjectName("Muted");
         modeRow->addWidget(mLbl);
         auto* modeBox = new QComboBox();
@@ -286,46 +328,53 @@ private:
         wpLay->addLayout(row);
         lay->addWidget(wpCard);
 
-        QVBoxLayout* accLay = nullptr;
-        auto* accCard = makeCard(&accLay);
-        auto* accTitle = new QLabel("Accent Color");
-        accTitle->setObjectName("CardTitle");
-        accLay->addWidget(accTitle);
+        // Grouped macOS-style preference rows
+        auto* accCard = new design::GlassCard(16);
+        auto* accLay = new QVBoxLayout(accCard);
+        accLay->setContentsMargins(20, 16, 20, 16);
+        accLay->setSpacing(12);
+
+        auto* accOver = new QLabel("ACCENT & TYPOGRAPHY");
+        accOver->setObjectName("Overline");
+        accLay->addWidget(accOver);
 
         auto* swRow = new QHBoxLayout();
-        swRow->setSpacing(10);
+        auto* swLbl = new QLabel("Accent Color");
+        swRow->addWidget(swLbl);
+        swRow->addStretch(1);
         const QList<QPair<QString, QString>> swatches = {
-            {"Cyan", "#7dcfff"}, {"Violet", "#bb9af7"}, {"Blue", "#7aa2f7"},
+            {"Cyan", "#7dcfff"}, {"Violet", "#c0a3f9"}, {"Blue", "#7aa2f7"},
             {"Mint", "#73daca"}, {"Amber", "#e0af68"}, {"Rose", "#f7768e"},
         };
         for (const auto& [name, hex] : swatches) {
             auto* sw = new QPushButton();
-            sw->setFixedSize(36, 36);
+            sw->setFixedSize(30, 30);
             sw->setToolTip(name);
             sw->setCursor(Qt::PointingHandCursor);
-            const bool active = (m_cfg.accent.compare(hex, Qt::CaseInsensitive) == 0);
-            sw->setStyleSheet(QStringLiteral(
-                "QPushButton { background: %1; border: %2px solid %3; border-radius: 18px; padding: 0; }")
-                .arg(hex)
-                .arg(active ? 3 : 1)
-                .arg(active ? "#ffffff" : "rgba(255,255,255,60)"));
+            m_swatches.push_back({sw, hex});
             connect(sw, &QPushButton::clicked, this, [this, hex]() {
                 m_cfg.accent = hex;
                 m_blood.setConfigValue("accent", hex);
                 setStyleSheet(design::appStyleSheet(hex));
+                m_wpPreview->setState(m_cfg.wallpaper, QColor(hex));
+                if (m_wifiSwitch) m_wifiSwitch->setAccent(QColor(hex));
+                refreshSwatches();
             });
             swRow->addWidget(sw);
         }
-        swRow->addStretch(1);
+        refreshSwatches();
         accLay->addLayout(swRow);
 
+        addHairline(accLay);
+
         auto* fontRow = new QHBoxLayout();
-        auto* fLbl = new QLabel("UI Font Size (pt)");
+        auto* fLbl = new QLabel("Interface Font Size (pt)");
         fontRow->addWidget(fLbl);
         fontRow->addStretch(1);
         auto* fontSpin = new QSpinBox();
         fontSpin->setRange(8, 16);
         fontSpin->setValue(m_cfg.fontSize);
+        fontSpin->setFixedWidth(78);
         connect(fontSpin, &QSpinBox::valueChanged, this, [this](int val) {
             m_blood.setConfigValue("font_size", QString::number(val));
         });
@@ -336,15 +385,29 @@ private:
         return page;
     }
 
+    void refreshSwatches() {
+        for (const auto& [sw, hex] : m_swatches) {
+            const bool active = (m_cfg.accent.compare(hex, Qt::CaseInsensitive) == 0);
+            sw->setStyleSheet(QStringLiteral(
+                "QPushButton { background: qradialgradient(cx:0.35,cy:0.30,radius:0.8,fx:0.35,fy:0.30,stop:0 rgba(255,255,255,100),stop:0.35 %1,stop:1 %1);"
+                "  border: %2px solid %3; border-radius: 15px; padding: 0; }")
+                .arg(hex).arg(active ? 2 : 1).arg(active ? "#ffffff" : "rgba(255,255,255,55)"));
+        }
+    }
+
     QWidget* buildDisplayPage() {
         QVBoxLayout* lay = nullptr;
-        QWidget* page = wrapPage("Display", "Adjust screen resolution powered by coustom-display.", &lay);
-        QVBoxLayout* cLay = nullptr;
-        auto* card = makeCard(&cLay);
+        QWidget* page = wrapPage("Display", "Screen resolution and output powered by coustom-display.", &lay);
+        auto* card = new design::GlassCard(16);
+        auto* cLay = new QVBoxLayout(card);
+        cLay->setContentsMargins(20, 18, 20, 18);
+        cLay->setSpacing(12);
         m_dispInfoLbl = new QLabel("Detecting display…");
         m_dispInfoLbl->setObjectName("CardTitle");
         cLay->addWidget(m_dispInfoLbl);
+        addHairline(cLay);
         auto* row = new QHBoxLayout();
+        row->addWidget(new QLabel("Resolution"));
         m_dispCombo = new QComboBox();
         row->addWidget(m_dispCombo, 1);
         auto* applyBtn = new QPushButton("Apply");
@@ -353,9 +416,7 @@ private:
         connect(applyBtn, &QPushButton::clicked, this, [this]() {
             const QString mode = m_dispCombo->currentText();
             const QString bin = findBloodBin("coustom-display");
-            if (!bin.isEmpty() && !mode.isEmpty()) {
-                QProcess::startDetached(bin, {"set", mode});
-            }
+            if (!bin.isEmpty() && !mode.isEmpty()) QProcess::startDetached(bin, {"set", mode});
         });
         row->addWidget(applyBtn);
         auto* refBtn = new QPushButton("Refresh");
@@ -370,10 +431,7 @@ private:
     void refreshDisplay() {
         m_dispCombo->clear();
         const QByteArray raw = runSyncJson(findBloodBin("coustom-display"), {"--json"});
-        if (raw.isEmpty()) {
-            m_dispInfoLbl->setText("coustom-display unavailable");
-            return;
-        }
+        if (raw.isEmpty()) { m_dispInfoLbl->setText("coustom-display unavailable"); return; }
         const QJsonObject obj = QJsonDocument::fromJson(raw).object();
         const QString out = obj["output"].toString();
         const QString cur = obj["current"].toString();
@@ -387,24 +445,31 @@ private:
 
     QWidget* buildNetworkPage() {
         QVBoxLayout* lay = nullptr;
-        QWidget* page = wrapPage("Network", "Manage Ethernet and Wi-Fi connections via coustom-status.", &lay);
-        QVBoxLayout* cLay = nullptr;
-        auto* card = makeCard(&cLay);
+        QWidget* page = wrapPage("Network", "Ethernet and Wi-Fi managed via Blood coustom-status.", &lay);
+        auto* card = new design::GlassCard(16);
+        auto* cLay = new QVBoxLayout(card);
+        cLay->setContentsMargins(20, 18, 20, 18);
+        cLay->setSpacing(12);
         auto* head = new QHBoxLayout();
+        auto* v = new QVBoxLayout();
         m_netStateLbl = new QLabel("Checking…");
         m_netStateLbl->setObjectName("CardTitle");
-        head->addWidget(m_netStateLbl);
-        head->addStretch(1);
-        m_wifiBtn = new QPushButton("Toggle Wi-Fi");
-        m_wifiBtn->hide();
-        connect(m_wifiBtn, &QPushButton::clicked, this, [this]() {
-            m_blood.setWifiEnabled(!m_wifiEnabled);
-        });
-        head->addWidget(m_wifiBtn);
-        cLay->addLayout(head);
+        v->addWidget(m_netStateLbl);
         m_netDetailLbl = new QLabel();
         m_netDetailLbl->setObjectName("Muted");
-        cLay->addWidget(m_netDetailLbl);
+        v->addWidget(m_netDetailLbl);
+        head->addLayout(v, 1);
+
+        auto* swLbl = new QLabel("Wi-Fi");
+        swLbl->setObjectName("Muted");
+        head->addWidget(swLbl);
+        m_wifiSwitch = new design::ToggleSwitch();
+        m_wifiSwitch->setAccent(QColor(m_cfg.accent));
+        connect(m_wifiSwitch, &QAbstractButton::clicked, this, [this](bool on) {
+            m_blood.setWifiEnabled(on);
+        });
+        head->addWidget(m_wifiSwitch);
+        cLay->addLayout(head);
         lay->addWidget(card);
 
         auto* listHead = new QHBoxLayout();
@@ -425,53 +490,44 @@ private:
     void refreshConnections() {
         m_netList->clear();
         const QByteArray raw = runSyncJson(findBloodBin("coustom-status"), {"connections", "--json"});
-        if (raw.isEmpty()) {
-            m_netList->addItem("No network list available (NetworkManager inactive or offline).");
-            return;
-        }
-        const QJsonArray arr = QJsonDocument::fromJson(raw).array();
-        for (const auto& item : arr) {
+        if (raw.isEmpty()) { m_netList->addItem("No network list available (NetworkManager inactive or offline)."); return; }
+        for (const auto& item : QJsonDocument::fromJson(raw).array()) {
             const QJsonObject o = item.toObject();
             const QString name = o["name"].toString();
-            const QString kind = o["type"].toString();
-            const bool active = o["active"].toBool();
             if (!name.isEmpty()) {
-                m_netList->addItem(QStringLiteral("%1  (%2)%3").arg(name, kind, active ? "  — Active" : ""));
+                m_netList->addItem(QStringLiteral("%1  (%2)%3").arg(name, o["type"].toString(), o["active"].toBool() ? "  — Connected" : ""));
             }
         }
         if (m_netList->count() == 0) m_netList->addItem("No connections found.");
     }
 
     void applyNetwork(const blood::NetworkStatus& n) {
-        m_wifiEnabled = n.wifiEnabled;
         if (!n.available) {
             m_netStateLbl->setText("Unavailable");
             m_netDetailLbl->setText(n.detail);
-            m_wifiBtn->hide();
+            m_wifiSwitch->setEnabled(false);
             return;
         }
-        m_netStateLbl->setText(n.connected ? (n.connType == "ethernet" ? "Connected (Ethernet)" : "Connected") : "Disconnected");
+        m_netStateLbl->setText(n.connected ? (n.connType == "ethernet" ? "Connected · Ethernet" : "Connected") : "Disconnected");
         m_netDetailLbl->setText(n.detail);
-        if (n.wifiAvailable) {
-            m_wifiBtn->setText(n.wifiEnabled ? "Turn Wi-Fi Off" : "Turn Wi-Fi On");
-            m_wifiBtn->show();
-        } else {
-            m_wifiBtn->hide();
-        }
+        m_wifiSwitch->setEnabled(n.wifiAvailable);
+        m_wifiSwitch->setChecked(n.wifiEnabled);
     }
 
     QWidget* buildSoundPage() {
         QVBoxLayout* lay = nullptr;
-        QWidget* page = wrapPage("Sound", "Output volume and mute state powered by coustom-status.", &lay);
-        QVBoxLayout* cLay = nullptr;
-        auto* card = makeCard(&cLay);
+        QWidget* page = wrapPage("Sound", "Output level and mute control via Blood coustom-status.", &lay);
+        auto* card = new design::GlassCard(16);
+        auto* cLay = new QVBoxLayout(card);
+        cLay->setContentsMargins(20, 18, 20, 18);
+        cLay->setSpacing(14);
         auto* head = new QHBoxLayout();
         auto* t = new QLabel("Master Output");
         t->setObjectName("CardTitle");
         head->addWidget(t);
         head->addStretch(1);
         m_volPctLbl = new QLabel("--");
-        m_volPctLbl->setStyleSheet("color: #7dcfff; font-size: 20px; font-weight: 700;");
+        m_volPctLbl->setStyleSheet("color: #7dcfff; font-size: 22px; font-weight: 700;");
         head->addWidget(m_volPctLbl);
         cLay->addLayout(head);
 
@@ -483,12 +539,15 @@ private:
             m_blood.setVolume(val, m_volControl);
         });
         cLay->addWidget(m_volSlider);
+        addHairline(cLay);
 
         auto* row = new QHBoxLayout();
-        m_muteBtn = new QPushButton("Mute");
-        connect(m_muteBtn, &QPushButton::clicked, this, [this]() { m_blood.toggleMute(m_volControl); });
-        row->addWidget(m_muteBtn);
+        row->addWidget(new QLabel("Mute Output"));
         row->addStretch(1);
+        m_muteSwitch = new design::ToggleSwitch();
+        m_muteSwitch->setAccent(QColor(design::kDanger));
+        connect(m_muteSwitch, &QAbstractButton::clicked, this, [this]() { m_blood.toggleMute(m_volControl); });
+        row->addWidget(m_muteSwitch);
         cLay->addLayout(row);
 
         m_volDetailLbl = new QLabel();
@@ -503,15 +562,15 @@ private:
         m_volUpdating = true;
         m_volControl = v.control.isEmpty() ? "Master" : v.control;
         m_volSlider->setEnabled(v.available);
-        m_muteBtn->setEnabled(v.available);
+        m_muteSwitch->setEnabled(v.available);
         if (!v.available) {
             m_volPctLbl->setText("--");
-            m_muteBtn->setText("Unavailable");
+            m_muteSwitch->setChecked(false);
             m_volDetailLbl->setText(v.detail);
         } else {
             m_volSlider->setValue(v.percent);
             m_volPctLbl->setText(v.muted ? "Muted" : QStringLiteral("%1%").arg(v.percent));
-            m_muteBtn->setText(v.muted ? "Unmute" : "Mute");
+            m_muteSwitch->setChecked(v.muted);
             m_volDetailLbl->setText(QStringLiteral("Control: %1").arg(m_volControl));
         }
         m_volUpdating = false;
@@ -519,30 +578,16 @@ private:
 
     QWidget* buildAboutPage() {
         QVBoxLayout* lay = nullptr;
-        QWidget* page = wrapPage("About Coustom OS", "System specifications powered by Blood coustom-info.", &lay);
-        QVBoxLayout* cLay = nullptr;
-        auto* card = makeCard(&cLay);
-        auto* hero = new QHBoxLayout();
-        auto* mark = new QLabel();
-        mark->setPixmap(icons::brandMark(48).pixmap(48, 48));
-        hero->addWidget(mark);
-        auto* hv = new QVBoxLayout();
-        auto* hn = new QLabel("Coustom OS 0.1.0");
-        hn->setObjectName("Title");
-        hv->addWidget(hn);
-        auto* hs = new QLabel("Garuda × macOS Glass Shell  ·  C++20 / Qt6 + Blood 0.0.26");
-        hs->setObjectName("Muted");
-        hv->addWidget(hs);
-        hero->addLayout(hv, 1);
-        cLay->addLayout(hero);
-
-        m_memBar = new QProgressBar();
-        m_memBar->setTextVisible(false);
-        cLay->addWidget(m_memBar);
-
+        QWidget* page = wrapPage("About Coustom OS", "System specs and Blood toolchain status.", &lay);
+        auto* card = new design::GlassCard(16);
+        auto* cLay = new QHBoxLayout(card);
+        cLay->setContentsMargins(24, 22, 24, 22);
+        cLay->setSpacing(24);
+        m_aboutGauge = new design::DonutGauge(112, 10);
+        cLay->addWidget(m_aboutGauge);
         m_aboutSpecLbl = new QLabel("Loading system specs…");
-        m_aboutSpecLbl->setStyleSheet("font-size: 13px; line-height: 1.7;");
-        cLay->addWidget(m_aboutSpecLbl);
+        m_aboutSpecLbl->setStyleSheet("font-size: 13px; line-height: 1.75;");
+        cLay->addWidget(m_aboutSpecLbl, 1);
         lay->addWidget(card);
         lay->addStretch(1);
         return page;
@@ -550,7 +595,9 @@ private:
 
     void applyAbout(const blood::SysInfo& info) {
         if (info.memTotalMib > 0) {
-            m_memBar->setValue(qBound(0, static_cast<int>(100.0 * info.memUsedMib / info.memTotalMib), 100));
+            const double pct = 100.0 * info.memUsedMib / info.memTotalMib;
+            m_aboutGauge->setColors(design::loadColor(pct, QColor(design::kAccent)), QColor(design::kAccentAlt));
+            m_aboutGauge->setValue(pct, QStringLiteral("%1%").arg(qRound(pct)), "MEMORY");
         }
         m_aboutSpecLbl->setText(QStringLiteral(
             "OS:  %1\nKernel:  %2\nCPU:  %3 (%4 thread(s))\nMemory:  %5 / %6 MiB\nLoad (1m):  %7\nToolchain:  Blood 0.0.26")
@@ -567,21 +614,21 @@ private:
     blood::ConfigData m_cfg;
     QStackedWidget* m_stack = nullptr;
     QVector<QPushButton*> m_navBtns;
-    WallpaperPreview* m_wpPreview = nullptr;
+    QVector<QPair<QPushButton*, QString>> m_swatches;
+    MiniDesktopPreview* m_wpPreview = nullptr;
     QLabel* m_dispInfoLbl = nullptr;
     QComboBox* m_dispCombo = nullptr;
     QLabel* m_netStateLbl = nullptr;
     QLabel* m_netDetailLbl = nullptr;
-    QPushButton* m_wifiBtn = nullptr;
+    design::ToggleSwitch* m_wifiSwitch = nullptr;
     QListWidget* m_netList = nullptr;
-    bool m_wifiEnabled = false;
     QLabel* m_volPctLbl = nullptr;
     QSlider* m_volSlider = nullptr;
-    QPushButton* m_muteBtn = nullptr;
+    design::ToggleSwitch* m_muteSwitch = nullptr;
     QLabel* m_volDetailLbl = nullptr;
     QString m_volControl = "Master";
     bool m_volUpdating = false;
-    QProgressBar* m_memBar = nullptr;
+    design::DonutGauge* m_aboutGauge = nullptr;
     QLabel* m_aboutSpecLbl = nullptr;
 };
 
