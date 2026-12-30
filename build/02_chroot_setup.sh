@@ -121,8 +121,8 @@ if [[ -d "${DE_SRC}" ]]; then
     mkdir -p "${AUTOSTART_DIR}"
     if [[ $UI_SHELL == cpp ]]; then
         cat > "${AUTOSTART_DIR}/autostart" <<'AUTOSTART_EOF'
-# Coustom OS Desktop Shell (C++20 / Qt6)
-if [[ -x /usr/local/bin/coustom-shell ]]; then
+# Coustom OS Desktop Shell (C++20 / Qt6) — executed by /bin/sh (dash)
+if [ -x /usr/local/bin/coustom-shell ]; then
     /usr/local/bin/coustom-shell &
 else
     python3 /opt/coustom-os/de/session.py &

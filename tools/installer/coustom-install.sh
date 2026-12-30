@@ -357,8 +357,8 @@ pw_status="$(passwd -S "${TARGET_USER}" | awk '{print $2}')"
 USER_HOME="$(getent passwd "${TARGET_USER}" | cut -d: -f6)"
 mkdir -p "${USER_HOME}/.config/openbox"
 cat > "${USER_HOME}/.config/openbox/autostart" <<'AUTOSTART_EOF'
-# Coustom OS Desktop Shell
-if [[ -x /usr/local/bin/coustom-shell ]]; then
+# Coustom OS Desktop Shell — executed by /bin/sh (dash)
+if [ -x /usr/local/bin/coustom-shell ]; then
     /usr/local/bin/coustom-shell &
 else
     python3 /opt/coustom-os/de/session.py &
