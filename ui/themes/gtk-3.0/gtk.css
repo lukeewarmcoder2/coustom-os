@@ -1,0 +1,123 @@
+/* Coustom OS — Unified Midnight Glass GTK3 overrides (LXTerminal, Mousepad, dialogs) */
+@define-color coustom_deep    #0c0e18;
+@define-color coustom_side    #0f1320;
+@define-color coustom_canvas  #131828;
+@define-color coustom_card    #181e31;
+@define-color coustom_border  rgba(255, 255, 255, 0.11);
+@define-color coustom_fg      #e4e8f7;
+@define-color coustom_muted   #8590b4;
+@define-color coustom_accent  #7dcfff;
+@define-color coustom_violet  #bb9af7;
+
+window, dialog, .background {
+    background-color: @coustom_canvas;
+    color: @coustom_fg;
+}
+
+headerbar, menubar, toolbar, .toolbar {
+    background-color: @coustom_side;
+    background-image: none;
+    color: @coustom_fg;
+    border-color: @coustom_border;
+    box-shadow: none;
+}
+
+menu, .menu, .popup {
+    background-color: @coustom_card;
+    color: @coustom_fg;
+    border: 1px solid rgba(125, 207, 255, 0.25);
+    border-radius: 10px;
+    padding: 4px;
+}
+
+menuitem {
+    border-radius: 6px;
+    padding: 5px 10px;
+}
+
+menuitem:hover {
+    background-color: rgba(125, 207, 255, 0.22);
+    color: @coustom_fg;
+}
+
+entry, textview, textview text {
+    background-color: @coustom_deep;
+    color: @coustom_fg;
+    border-color: @coustom_border;
+    border-radius: 8px;
+    caret-color: @coustom_accent;
+}
+
+entry:focus {
+    border-color: @coustom_accent;
+    box-shadow: 0 0 0 1px rgba(125, 207, 255, 0.35);
+}
+
+button {
+    background-color: rgba(255, 255, 255, 0.06);
+    background-image: none;
+    color: @coustom_fg;
+    border: 1px solid @coustom_border;
+    border-radius: 8px;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+button:hover {
+    background-color: rgba(125, 207, 255, 0.18);
+    border-color: rgba(125, 207, 255, 0.50);
+}
+
+notebook, notebook header, notebook stack {
+    background-color: @coustom_deep;
+    border-color: @coustom_border;
+}
+
+notebook tab {
+    background-color: transparent;
+    color: @coustom_muted;
+    border-radius: 8px 8px 0 0;
+    padding: 5px 12px;
+}
+
+notebook tab:checked {
+    background-color: @coustom_canvas;
+    color: @coustom_accent;
+    border-bottom: 2px solid @coustom_accent;
+}
+
+statusbar {
+    background-color: @coustom_side;
+    color: @coustom_muted;
+    border-top: 1px solid @coustom_border;
+    padding: 2px 8px;
+}
+
+scrollbar {
+    background-color: transparent;
+    border: none;
+}
+
+scrollbar slider {
+    background-color: rgba(255, 255, 255, 0.20);
+    border-radius: 4px;
+    min-width: 6px;
+    min-height: 24px;
+    border: 1px solid transparent;
+}
+
+scrollbar slider:hover {
+    background-color: rgba(125, 207, 255, 0.55);
+}
+
+selection, *:selected {
+    background-color: rgba(125, 207, 255, 0.30);
+    color: @coustom_fg;
+}
+
+tooltip, tooltip * {
+    background-color: @coustom_card;
+    color: @coustom_fg;
+    border: 1px solid rgba(125, 207, 255, 0.35);
+    border-radius: 6px;
+}

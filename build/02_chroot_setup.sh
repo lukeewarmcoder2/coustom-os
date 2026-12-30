@@ -116,12 +116,16 @@ if [[ -d "${DE_SRC}" ]]; then
         [[ -f "$df" ]] && cp "$df" "${ROOTFS_DIR}/usr/share/applications/"
     done
 
-    # Openbox autostart — launches the DE session on login
+    # Openbox autostart — launches compositor (if present) and DE session (executed by /bin/sh dash)
     AUTOSTART_DIR="${ROOTFS_DIR}/home/coustom/.config/openbox"
     mkdir -p "${AUTOSTART_DIR}"
     if [[ $UI_SHELL == cpp ]]; then
         cat > "${AUTOSTART_DIR}/autostart" <<'AUTOSTART_EOF'
 # Coustom OS Desktop Shell (C++20 / Qt6) — executed by /bin/sh (dash)
+if command -v xcompmgr >/dev/null 2>&1; then
+    xcompmgr -n >/dev/null 2>&1 &
+    sleep 0.2
+fi
 if [ -x /usr/local/bin/coustom-shell ]; then
     /usr/local/bin/coustom-shell &
 else
@@ -133,6 +137,51 @@ AUTOSTART_EOF
 # Coustom OS Desktop Environment (Python / PyQt6)
 python3 /opt/coustom-os/de/session.py &
 AUTOSTART_EOF
+    fi
+
+    # Install unified Midnight Glass themes for Openbox, GTK3, LXTerminal, Mousepad, and Falkon.
+    THEME_SRC="${SCRIPT_DIR}/../ui/themes"
+    if [[ -d "${THEME_SRC}" ]]; then
+        if [[ -d "${THEME_SRC}/CoustomMidnight" ]]; then
+            mkdir -p "${ROOTFS_DIR}/usr/share/themes"
+            cp -a "${THEME_SRC}/CoustomMidnight" "${ROOTFS_DIR}/usr/share/themes/"
+        fi
+        if [[ -f "${THEME_SRC}/falkon/startpage.html" ]]; then
+            mkdir -p "${ROOTFS_DIR}/usr/share/coustom-os"
+            install -m 0644 "${THEME_SRC}/falkon/startpage.html" "${ROOTFS_DIR}/usr/share/coustom-os/startpage.html"
+        fi
+        # Populate /etc/skel so both live user and installer-created users inherit the theme.
+        SKEL="${ROOTFS_DIR}/etc/skel"
+        mkdir -p "${SKEL}/.config/openbox" "${SKEL}/.config/gtk-3.0" \
+                 "${SKEL}/.config/lxterminal" "${SKEL}/.config/falkon/profiles/default" \
+                 "${SKEL}/.local/share/gtksourceview-4/styles"
+        [[ -f "${THEME_SRC}/gtk-3.0/settings.ini" ]] && cp "${THEME_SRC}/gtk-3.0/settings.ini" "${SKEL}/.config/gtk-3.0/"
+        [[ -f "${THEME_SRC}/gtk-3.0/gtk.css" ]] && cp "${THEME_SRC}/gtk-3.0/gtk.css" "${SKEL}/.config/gtk-3.0/"
+        [[ -f "${THEME_SRC}/lxterminal/lxterminal.conf" ]] && cp "${THEME_SRC}/lxterminal/lxterminal.conf" "${SKEL}/.config/lxterminal/"
+        [[ -f "${THEME_SRC}/falkon/settings.ini" ]] && cp "${THEME_SRC}/falkon/settings.ini" "${SKEL}/.config/falkon/profiles/default/"
+        [[ -f "${THEME_SRC}/gtksourceview-4/coustom-midnight.xml" ]] && cp "${THEME_SRC}/gtksourceview-4/coustom-midnight.xml" "${SKEL}/.local/share/gtksourceview-4/styles/"
+        # Patch default Openbox rc.xml with CoustomMidnight theme + macOS left buttons.
+        if [[ -f "${ROOTFS_DIR}/etc/xdg/openbox/rc.xml" ]]; then
+            python3 - "${ROOTFS_DIR}/etc/xdg/openbox/rc.xml" "${SKEL}/.config/openbox/rc.xml" <<'OBPY'
+import re, sys
+src, dst = sys.argv[1], sys.argv[2]
+txt = open(src, "r", encoding="utf-8").read()
+txt = re.sub(r"(<theme>\s*<name>)[^<]*(</name>)", r"\1CoustomMidnight\2", txt, count=1)
+txt = re.sub(r"<titleLayout>[^<]*</titleLayout>", "<titleLayout>CIML</titleLayout>", txt, count=1)
+open(dst, "w", encoding="utf-8").write(txt)
+OBPY
+        fi
+        cp -a "${SKEL}/.config/." "${ROOTFS_DIR}/home/coustom/.config/"
+        cp -a "${SKEL}/.local/." "${ROOTFS_DIR}/home/coustom/.local/"
+        # Restore our generated autostart after copying /etc/skel.
+        cp "${AUTOSTART_DIR}/autostart" "${SKEL}/.config/openbox/autostart"
+    fi
+
+    # Hide redundant Mousepad settings desktop entry so the launcher stays crisp.
+    if [[ -f "${ROOTFS_DIR}/usr/share/applications/org.xfce.mousepad-settings.desktop" ]]; then
+        if ! grep -q '^NoDisplay=true' "${ROOTFS_DIR}/usr/share/applications/org.xfce.mousepad-settings.desktop"; then
+            printf '\nNoDisplay=true\n' >> "${ROOTFS_DIR}/usr/share/applications/org.xfce.mousepad-settings.desktop"
+        fi
     fi
 
     # .xinitrc — start Openbox (which then runs autostart above)

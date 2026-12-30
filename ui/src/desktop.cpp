@@ -465,7 +465,8 @@ void DesktopSurface::showContextMenu(const QPoint& globalPos) {
 
     connect(menu.addAction("Open Terminal"), &QAction::triggered, this, []() { spawn("lxterminal"); });
     connect(menu.addAction("Open Files"), &QAction::triggered, this, []() {
-        spawn("python3", {"/opt/coustom-os/de/filemanager.py"});
+        if (QFileInfo::exists("/usr/local/bin/coustom-files")) spawn("/usr/local/bin/coustom-files");
+        else spawn("python3", {"/opt/coustom-os/de/filemanager.py"});
     });
     connect(menu.addAction("Refresh Desktop"), &QAction::triggered, this, &DesktopSurface::reloadConfig);
 
@@ -517,10 +518,15 @@ void DesktopSurface::showContextMenu(const QPoint& globalPos) {
 
     menu.addSeparator();
     connect(menu.addAction("Display Settings…"), &QAction::triggered, this, []() {
-        spawn("python3", {"/opt/coustom-os/de/settings.py", "--tab", "display"});
+        if (QFileInfo::exists("/usr/local/bin/coustom-settings")) spawn("/usr/local/bin/coustom-settings", {"--tab", "display"});
+        else spawn("python3", {"/opt/coustom-os/de/settings.py", "--tab", "display"});
     });
     connect(menu.addAction("Appearance Settings…"), &QAction::triggered, this, []() {
-        spawn("python3", {"/opt/coustom-os/de/settings.py", "--tab", "appearance"});
+        if (QFileInfo::exists("/usr/local/bin/coustom-settings")) spawn("/usr/local/bin/coustom-settings", {"--tab", "appearance"});
+        else spawn("python3", {"/opt/coustom-os/de/settings.py", "--tab", "appearance"});
+    });
+    connect(menu.addAction("System Monitor"), &QAction::triggered, this, []() {
+        if (QFileInfo::exists("/usr/local/bin/coustom-monitor")) spawn("/usr/local/bin/coustom-monitor");
     });
 
     if (m_onLock) {

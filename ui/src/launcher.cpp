@@ -1,4 +1,5 @@
 #include "launcher.hpp"
+#include "design.hpp"
 #include "icons.hpp"
 
 #include <QApplication>
@@ -19,7 +20,21 @@
 namespace coustom::ui {
 
 namespace {
+// Mathematically derived launcher geometry (base unit u = 4 px):
+// Width:  4*132 + 3*12 = 564 grid -> 564 + 2*24 + 12 = 624 px (fits 800x600 & 1024x768).
+// Height: 20(pad) + 28(head) + 40(search) + 28(cats) + 16(overline)
+//       + (3*92 + 2*12 + 4)(3-row grid) + 1(div) + 30(footer) + 16(pad) + 7*12(gaps) = 567 px.
+//         Fits inside 720p (606 px avail) and 1024x768 (654 px avail) with zero clipping.
 constexpr int kShadow = 14;
+constexpr int kCols = 4;
+constexpr int kCardW = 132;
+constexpr int kCardH = 92;
+constexpr int kGap = 12;
+constexpr int kGridPad = 24;
+constexpr int kGridW = kCols * kCardW + (kCols - 1) * kGap;
+constexpr int kBaseW = kGridW + 2 * kGridPad + 12;  // +12 px scrollbar reserve
+constexpr int kBaseH = 572;
+constexpr int kOuterR = 22;
 }
 
 SpotlightLauncher::SpotlightLauncher(ewmh::EwmhManager* ewmh, const theme::Palette& palette, QWidget* parent)
@@ -27,10 +42,13 @@ SpotlightLauncher::SpotlightLauncher(ewmh::EwmhManager* ewmh, const theme::Palet
     setObjectName("CoustomLauncher");
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
     setAttribute(Qt::WA_TranslucentBackground, true);
-    setFixedSize(676, 476);
+    const bool comp = m_ewmh && m_ewmh->isComposited();
+    const int pad = comp ? kShadow : 0;
+    setFixedSize(kBaseW + 2 * pad, kBaseH + 2 * pad);
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(kShadow + 22, kShadow + 18, kShadow + 22, kShadow + 14);
+    root->setObjectName("LauncherRoot");
+    root->setContentsMargins(pad + kGridPad, pad + 20, pad + kGridPad, pad + 16);
     root->setSpacing(12);
 
     // Header: Spotlight title + live Blood telemetry pill
@@ -98,8 +116,8 @@ SpotlightLauncher::SpotlightLauncher(ewmh::EwmhManager* ewmh, const theme::Palet
     auto* gridHost = new QWidget();
     gridHost->setStyleSheet("background: transparent;");
     m_grid = new QGridLayout(gridHost);
-    m_grid->setContentsMargins(2, 2, 2, 2);
-    m_grid->setSpacing(10);
+    m_grid->setContentsMargins(0, 2, 0, 2);
+    m_grid->setSpacing(kGap);
     m_grid->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     scroll->setWidget(gridHost);
     root->addWidget(scroll, 1);
@@ -133,8 +151,8 @@ SpotlightLauncher::SpotlightLauncher(ewmh::EwmhManager* ewmh, const theme::Palet
             "  color: %1;"
             "  border: 1px solid rgba(255, 255, 255, 20);"
             "  border-radius: 9px;"
-            "  padding: 0 11px;"
-            "  font-size: 8.5pt;"
+            "  padding: 0 9px;"
+            "  font-size: 12px;"
             "}"
             "QPushButton:hover {"
             "  background: %2;"
@@ -158,32 +176,37 @@ SpotlightLauncher::SpotlightLauncher(ewmh::EwmhManager* ewmh, const theme::Palet
 void SpotlightLauncher::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    const QRectF card = QRectF(rect()).adjusted(kShadow, kShadow, -kShadow, -kShadow);
+    const bool comp = m_ewmh && m_ewmh->isComposited();
+    const QRectF card = comp
+        ? QRectF(rect()).adjusted(kShadow, kShadow, -kShadow, -kShadow)
+        : QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 
-    // Floating layered drop shadow
-    for (int i = 5; i >= 1; --i) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(2, 4, 10, 14 + (5 - i) * 10));
-        p.drawRoundedRect(card.adjusted(-i * 2.0, -i * 1.0 + 3.0, i * 2.0, i * 2.4),
-                          22 + i * 1.5, 22 + i * 1.5);
+    if (comp) {
+        // Floating layered drop shadow — only when compositor is active.
+        for (int i = 5; i >= 1; --i) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(2, 4, 10, 14 + (5 - i) * 10));
+            p.drawRoundedRect(card.adjusted(-i * 2.0, -i * 1.0 + 3.0, i * 2.0, i * 2.4),
+                              kOuterR + i * 1.5, kOuterR + i * 1.5);
+        }
     }
 
     QLinearGradient bg(0, card.top(), 0, card.bottom());
-    bg.setColorAt(0.0, QColor(24, 29, 48, 240));
-    bg.setColorAt(0.35, QColor(15, 19, 32, 242));
-    bg.setColorAt(1.0, QColor(11, 14, 25, 246));
+    bg.setColorAt(0.0, QColor(24, 29, 48, comp ? 242 : 255));
+    bg.setColorAt(0.35, QColor(15, 19, 32, comp ? 244 : 255));
+    bg.setColorAt(1.0, QColor(11, 14, 25, comp ? 248 : 255));
     p.setBrush(bg);
 
     QLinearGradient rim(card.left(), card.top(), card.right(), card.bottom());
-    rim.setColorAt(0.0, QColor(125, 207, 255, 140));
-    rim.setColorAt(0.5, QColor(255, 255, 255, 48));
-    rim.setColorAt(1.0, QColor(187, 154, 247, 140));
-    p.setPen(QPen(rim, 1.2));
-    p.drawRoundedRect(card, 22, 22);
+    rim.setColorAt(0.0, QColor(125, 207, 255, comp ? 140 : 185));
+    rim.setColorAt(0.5, QColor(255, 255, 255, comp ? 48 : 72));
+    rim.setColorAt(1.0, QColor(187, 154, 247, comp ? 140 : 185));
+    p.setPen(QPen(rim, comp ? 1.2 : 1.6));
+    p.drawRoundedRect(card, kOuterR, kOuterR);
 
     p.setPen(QPen(QColor(255, 255, 255, 58), 1.0));
-    p.drawLine(QPointF(card.left() + 24, card.top() + 1.0),
-               QPointF(card.right() - 24, card.top() + 1.0));
+    p.drawLine(QPointF(card.left() + 24, card.top() + 1.2),
+               QPointF(card.right() - 24, card.top() + 1.2));
 }
 
 void SpotlightLauncher::setSysInfo(const blood::SysInfo& info) {
@@ -197,7 +220,12 @@ void SpotlightLauncher::setSysInfo(const blood::SysInfo& info) {
 }
 
 void SpotlightLauncher::setApps(const QVector<blood::AppEntry>& apps) {
-    m_allApps = apps;
+    // Filter duplicate auxiliary preference desktop entries that clutter the launcher grid.
+    m_allApps.clear();
+    for (const auto& e : apps) {
+        if (e.id.contains("mousepad-settings") || e.name == "Text Editor Settings") continue;
+        m_allApps.push_back(e);
+    }
     rebuildCategories();
     rebuildGrid();
 }
@@ -265,7 +293,6 @@ void SpotlightLauncher::rebuildGrid() {
         ? (m_activeCategory == "All" ? "ALL APPLICATIONS" : m_activeCategory.toUpper())
         : "TOP MATCHES");
 
-    constexpr int cols = 5;
     int idx = 0;
     for (const auto& entry : m_allApps) {
         if (m_activeCategory != "All" && entry.category != m_activeCategory) continue;
@@ -279,14 +306,14 @@ void SpotlightLauncher::rebuildGrid() {
 
         const bool isFirst = (idx == 0 && !query.isEmpty());
         auto* card = new QPushButton();
-        card->setFixedSize(112, 92);
+        card->setFixedSize(kCardW, kCardH);
         card->setCursor(Qt::PointingHandCursor);
         card->setToolTip(entry.comment.isEmpty() ? entry.name : entry.comment);
         card->setStyleSheet(QStringLiteral(
             "QPushButton {"
             "  background: %1;"
             "  border: 1px solid %2;"
-            "  border-radius: 15px;"
+            "  border-radius: 12px;"
             "}"
             "QPushButton:hover {"
             "  background: rgba(125, 207, 255, 36);"
@@ -296,8 +323,8 @@ void SpotlightLauncher::rebuildGrid() {
             .arg(isFirst ? "rgba(125, 207, 255, 115)" : "rgba(255, 255, 255, 16)"));
 
         auto* inner = new QVBoxLayout(card);
-        inner->setContentsMargins(6, 11, 6, 8);
-        inner->setSpacing(6);
+        inner->setContentsMargins(6, 12, 6, 8);
+        inner->setSpacing(8);
 
         auto* iconLbl = new QLabel();
         iconLbl->setAlignment(Qt::AlignCenter);
@@ -306,12 +333,13 @@ void SpotlightLauncher::rebuildGrid() {
         iconLbl->setPixmap(icons::appIcon(entry.name, entry.icon, entry.category, 40).pixmap(40, 40));
         inner->addWidget(iconLbl);
 
-        const QString shortName = entry.name.length() > 14 ? entry.name.left(12) + "…" : entry.name;
-        auto* nameLbl = new QLabel(shortName);
+        QString display = entry.name;
+        if (display == "Install Coustom OS") display = "Install OS";
+        auto* nameLbl = new QLabel(display);
         nameLbl->setAlignment(Qt::AlignCenter);
         nameLbl->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         nameLbl->setStyleSheet(QStringLiteral(
-            "color: %1; font-size: 9pt; font-weight: 500; background: transparent; border: none;")
+            "color: %1; font-size: 12px; font-weight: 500; background: transparent; border: none;")
             .arg(m_pal.fg));
         inner->addWidget(nameLbl);
 
@@ -321,14 +349,14 @@ void SpotlightLauncher::rebuildGrid() {
             QProcess::startDetached("/bin/sh", {"-c", cmd});
         });
 
-        m_grid->addWidget(card, idx / cols, idx % cols);
+        m_grid->addWidget(card, idx / kCols, idx % kCols);
         ++idx;
     }
 
     if (idx == 0) {
         auto* empty = new QLabel(m_allApps.isEmpty() ? "Loading applications…" : "No matching applications.");
         empty->setStyleSheet(QStringLiteral("color: %1; padding: 24px;").arg(m_pal.fgMuted));
-        m_grid->addWidget(empty, 0, 0, 1, cols);
+        m_grid->addWidget(empty, 0, 0, 1, kCols);
     }
 }
 
@@ -372,10 +400,31 @@ void SpotlightLauncher::toggleCentered() {
         hide();
         return;
     }
+    const bool comp = m_ewmh && m_ewmh->isComposited();
+    const int pad = comp ? kShadow : 0;
+    int availH = kBaseH + 2 * pad;
+    int availTop = 0;
+    int availLeft = 0;
+    int availW = 1280;
     if (QScreen* s = QApplication::primaryScreen()) {
         const QRect g = s->geometry();
-        move(g.x() + (g.width() - width()) / 2, g.y() + (g.height() - height()) / 2 - 14);
+        availTop = g.y() + m_pal.topBarHeight;
+        availLeft = g.x();
+        availW = g.width();
+        availH = g.height() - m_pal.topBarHeight - m_pal.dockHeight - m_pal.dockMargin - 20;
     }
+    const int targetW = kBaseW + 2 * pad;
+    const int targetH = qMin(kBaseH + 2 * pad, qMax(360, availH));
+    setFixedSize(targetW, targetH);
+    if (auto* root = findChild<QVBoxLayout*>("LauncherRoot")) {
+        root->setContentsMargins(pad + kGridPad, pad + 20, pad + kGridPad, pad + 16);
+    }
+    if (comp) {
+        clearMask();
+    } else {
+        setMask(design::roundedRectMask(QRect(0, 0, targetW, targetH), kOuterR));
+    }
+    move(availLeft + (availW - targetW) / 2, availTop + qMax(8, (availH - targetH) / 2));
     m_search->clear();
     applySkipHints(false);
     show();

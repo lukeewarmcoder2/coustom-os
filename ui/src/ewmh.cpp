@@ -132,6 +132,14 @@ bool EwmhManager::isValid() const {
     return m_d && m_d->dpy != nullptr;
 }
 
+bool EwmhManager::isComposited() const {
+    if (!isValid()) return false;
+    const int scr = DefaultScreen(m_d->dpy);
+    const QByteArray name = QByteArrayLiteral("_NET_WM_CM_S") + QByteArray::number(scr);
+    const Atom cmAtom = XInternAtom(m_d->dpy, name.constData(), False);
+    return XGetSelectionOwner(m_d->dpy, cmAtom) != None;
+}
+
 void EwmhManager::setWindowType(quint64 wid, const char* typeAtom) {
     if (!isValid() || !wid) return;
     Atom val = m_d->atom(typeAtom);

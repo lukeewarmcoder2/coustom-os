@@ -355,9 +355,21 @@ pw_status="$(passwd -S "${TARGET_USER}" | awk '{print $2}')"
 [[ "${pw_status}" == "P" ]] || { echo "Password verification failed for ${TARGET_USER} (status=${pw_status})" >&2; exit 1; }
 
 USER_HOME="$(getent passwd "${TARGET_USER}" | cut -d: -f6)"
+if [[ -d /etc/skel/.config ]]; then
+    mkdir -p "${USER_HOME}/.config"
+    cp -a /etc/skel/.config/. "${USER_HOME}/.config/"
+fi
+if [[ -d /etc/skel/.local ]]; then
+    mkdir -p "${USER_HOME}/.local"
+    cp -a /etc/skel/.local/. "${USER_HOME}/.local/"
+fi
 mkdir -p "${USER_HOME}/.config/openbox"
 cat > "${USER_HOME}/.config/openbox/autostart" <<'AUTOSTART_EOF'
 # Coustom OS Desktop Shell — executed by /bin/sh (dash)
+if command -v xcompmgr >/dev/null 2>&1; then
+    xcompmgr -n >/dev/null 2>&1 &
+    sleep 0.2
+fi
 if [ -x /usr/local/bin/coustom-shell ]; then
     /usr/local/bin/coustom-shell &
 else

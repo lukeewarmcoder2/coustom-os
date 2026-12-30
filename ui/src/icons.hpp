@@ -22,6 +22,7 @@ QIcon code(int size = 36);
 QIcon monitor(int size = 36);
 QIcon music(int size = 36);
 QIcon notes(int size = 36);
+QIcon calculator(int size = 36);
 QIcon sysinfo(int size = 36);
 QIcon installer(int size = 36);
 QIcon lock(const QColor& fg, int size = 15);

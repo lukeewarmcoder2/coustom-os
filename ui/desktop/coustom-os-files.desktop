@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse and manage files on Coustom OS
+Exec=/usr/local/bin/coustom-files
+Icon=system-file-manager
+Terminal=false
+Categories=System;Utility;
+StartupNotify=true

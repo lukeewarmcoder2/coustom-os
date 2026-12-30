@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="coustom-midnight" _name="Coustom Midnight" version="1.0">
+  <author>Coustom OS</author>
+  <_description>Garuda cyan/violet syntax colors on obsidian midnight</_description>
+  <color name="bg"      value="#0c0e18"/>
+  <color name="bg_alt"  value="#131828"/>
+  <color name="fg"      value="#e4e8f7"/>
+  <color name="muted"   value="#667091"/>
+  <color name="cyan"    value="#7dcfff"/>
+  <color name="violet"  value="#bb9af7"/>
+  <color name="mint"    value="#73daca"/>
+  <color name="amber"   value="#e0af68"/>
+  <color name="rose"    value="#f7768e"/>
+  <color name="blue"    value="#7aa2f7"/>
+  <color name="sel"     value="#223052"/>
+
+  <style name="text"                    foreground="fg" background="bg"/>
+  <style name="selection"               foreground="fg" background="sel"/>
+  <style name="cursor"                  foreground="cyan"/>
+  <style name="current-line"            background="bg_alt"/>
+  <style name="line-numbers"            foreground="muted" background="bg"/>
+  <style name="draw-spaces"             foreground="muted"/>
+  <style name="bracket-match"           foreground="cyan" background="sel" bold="true"/>
+  <style name="def:comment"             foreground="muted" italic="true"/>
+  <style name="def:constant"            foreground="amber"/>
+  <style name="def:string"              foreground="mint"/>
+  <style name="def:special-char"        foreground="cyan"/>
+  <style name="def:number"              foreground="amber"/>
+  <style name="def:boolean"             foreground="amber"/>
+  <style name="def:keyword"             foreground="violet" bold="true"/>
+  <style name="def:type"                foreground="cyan"/>
+  <style name="def:function"            foreground="blue"/>
+  <style name="def:identifier"          foreground="fg"/>
+  <style name="def:operator"            foreground="cyan"/>
+  <style name="def:preprocessor"        foreground="violet"/>
+  <style name="def:error"               foreground="rose" underline="error"/>
+</style-scheme>

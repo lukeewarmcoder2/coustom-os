@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+GenericName=Markdown Notes
+Comment=Fast auto-saving dark notes with search and word count
+Exec=/usr/local/bin/coustom-notes
+Icon=accessories-text-editor
+Terminal=false
+Categories=Office;Utility;
+StartupNotify=true

@@ -1,7 +1,9 @@
 #include "dock.hpp"
+#include "design.hpp"
 #include "icons.hpp"
 
 #include <QApplication>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QLinearGradient>
 #include <QPainter>
@@ -40,18 +42,24 @@ DockBar::DockBar(ewmh::EwmhManager* ewmh, const theme::Palette& palette, QWidget
         icons::launcherGrid(QColor(m_pal.fg), 28), "Applications",
         [this]() { emit launcherClicked(); }, 28), 0, Qt::AlignVCenter);
 
-    // Pinned handcrafted OS icons
+    // Pinned handcrafted OS icons (prefer native C++20/Qt6 apps, fall back to Python DE)
     m_rootLayout->addWidget(makePinnedButton(icons::terminal(34), "Terminal", []() {
         QProcess::startDetached("lxterminal", {});
     }), 0, Qt::AlignVCenter);
     m_rootLayout->addWidget(makePinnedButton(icons::files(34), "Files", []() {
-        QProcess::startDetached("python3", {"/opt/coustom-os/de/filemanager.py"});
+        if (QFileInfo::exists("/usr/local/bin/coustom-files"))
+            QProcess::startDetached("/usr/local/bin/coustom-files", {});
+        else
+            QProcess::startDetached("python3", {"/opt/coustom-os/de/filemanager.py"});
     }), 0, Qt::AlignVCenter);
     m_rootLayout->addWidget(makePinnedButton(icons::browser(34), "Browser", []() {
         QProcess::startDetached("falkon", {});
     }), 0, Qt::AlignVCenter);
     m_rootLayout->addWidget(makePinnedButton(icons::settings(34), "Settings", []() {
-        QProcess::startDetached("python3", {"/opt/coustom-os/de/settings.py"});
+        if (QFileInfo::exists("/usr/local/bin/coustom-settings"))
+            QProcess::startDetached("/usr/local/bin/coustom-settings", {});
+        else
+            QProcess::startDetached("python3", {"/opt/coustom-os/de/settings.py"});
     }), 0, Qt::AlignVCenter);
 
     m_sep = new QFrame();
@@ -165,35 +173,41 @@ void DockBar::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    const QRectF pill = QRectF(rect()).adjusted(kShadowPad, kShadowPad, -kShadowPad, -2.0);
+    const bool comp = m_ewmh && m_ewmh->isComposited();
+    const qreal pad = comp ? kShadowPad : 0.0;
+    const QRectF pill = comp
+        ? QRectF(rect()).adjusted(pad, pad, -pad, -2.0)
+        : QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 
-    // Layered ambient shadow halo (floating macOS depth).
-    for (int i = 4; i >= 1; --i) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(2, 4, 10, 16 + (4 - i) * 10));
-        p.drawRoundedRect(pill.adjusted(-i * 1.8, -i * 0.8 + 2.0, i * 1.8, i * 1.6),
-                          m_pal.radiusLg + i * 1.5, m_pal.radiusLg + i * 1.5);
+    if (comp) {
+        // Layered ambient shadow halo (floating macOS depth) — only when composited.
+        for (int i = 4; i >= 1; --i) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(2, 4, 10, 16 + (4 - i) * 10));
+            p.drawRoundedRect(pill.adjusted(-i * 1.8, -i * 0.8 + 2.0, i * 1.8, i * 1.6),
+                              20 + i * 1.5, 20 + i * 1.5);
+        }
     }
 
     // Multi-stop dark glass body.
     QLinearGradient glass(0, pill.top(), 0, pill.bottom());
-    glass.setColorAt(0.0, QColor(28, 34, 56, 224));
-    glass.setColorAt(0.45, QColor(17, 21, 36, 222));
-    glass.setColorAt(1.0, QColor(12, 15, 27, 232));
+    glass.setColorAt(0.0, QColor(28, 34, 56, comp ? 226 : 255));
+    glass.setColorAt(0.45, QColor(17, 21, 36, comp ? 224 : 255));
+    glass.setColorAt(1.0, QColor(12, 15, 27, comp ? 236 : 255));
     p.setBrush(glass);
 
     // Gradient glass rim (Garuda cyan -> neutral -> violet).
     QLinearGradient rim(pill.left(), pill.top(), pill.right(), pill.bottom());
-    rim.setColorAt(0.0, QColor(125, 207, 255, 130));
-    rim.setColorAt(0.5, QColor(255, 255, 255, 58));
-    rim.setColorAt(1.0, QColor(187, 154, 247, 130));
-    p.setPen(QPen(rim, 1.1));
+    rim.setColorAt(0.0, QColor(125, 207, 255, comp ? 130 : 170));
+    rim.setColorAt(0.5, QColor(255, 255, 255, comp ? 58 : 72));
+    rim.setColorAt(1.0, QColor(187, 154, 247, comp ? 130 : 170));
+    p.setPen(QPen(rim, comp ? 1.1 : 1.5));
     p.drawRoundedRect(pill, 20, 20);
 
     // Crisp inner top specular highlight line.
     p.setPen(QPen(QColor(255, 255, 255, 55), 0.9));
-    p.drawLine(QPointF(pill.left() + 20, pill.top() + 1.0),
-               QPointF(pill.right() - 20, pill.top() + 1.0));
+    p.drawLine(QPointF(pill.left() + 20, pill.top() + 1.2),
+               QPointF(pill.right() - 20, pill.top() + 1.2));
 }
 
 void DockBar::applyDockHints(bool sendMessage) {
@@ -211,14 +225,25 @@ void DockBar::applyDockHints(bool sendMessage) {
 }
 
 void DockBar::reposition() {
-    if (m_rootLayout) m_rootLayout->activate();
+    const bool comp = m_ewmh && m_ewmh->isComposited();
+    const int pad = comp ? kShadowPad : 0;
+    if (m_rootLayout) {
+        m_rootLayout->setContentsMargins(pad + 14, pad + (comp ? 4 : 6), pad + 14, pad + (comp ? 2 : 6));
+        m_rootLayout->activate();
+    }
     const int targetW = qMax(sizeHint().width(), minimumSizeHint().width());
-    const int targetH = m_pal.dockHeight + kShadowPad + 8;
+    const int targetH = m_pal.dockHeight + (comp ? (kShadowPad + 8) : 0);
+    setFixedHeight(targetH);
     resize(targetW, targetH);
+    if (comp) {
+        clearMask();
+    } else {
+        setMask(design::roundedRectMask(QRect(0, 0, targetW, targetH), 20));
+    }
     if (QScreen* s = QApplication::primaryScreen()) {
         const QRect g = s->geometry();
         const int x = g.x() + (g.width() - targetW) / 2;
-        const int y = g.y() + g.height() - targetH - m_pal.dockMargin + 2;
+        const int y = g.y() + g.height() - targetH - m_pal.dockMargin;
         setGeometry(x, y, targetW, targetH);
         if (m_ewmh && m_ewmh->isValid() && winId()) {
             applyDockHints(true);

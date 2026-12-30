@@ -25,6 +25,7 @@ public:
     ~EwmhManager() override;
 
     bool isValid() const;
+    bool isComposited() const;
     void setWindowType(quint64 wid, const char* typeAtom);
     void addWmStates(quint64 wid, const QStringList& stateAtoms, bool sendMessage);
     void setStrut(quint64 wid, int top, int bottom, int x, int width);

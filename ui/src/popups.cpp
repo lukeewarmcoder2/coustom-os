@@ -1,7 +1,9 @@
 #include "popups.hpp"
+#include "design.hpp"
 
 #include <QApplication>
 #include <QDate>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -23,12 +25,13 @@ GlassPopup::GlassPopup(ewmh::EwmhManager* ewmh, const theme::Palette& palette, Q
 void GlassPopup::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
+    const bool comp = m_ewmh && m_ewmh->isComposited();
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    p.setBrush(QColor(17, 21, 34, 238));
+    p.setBrush(QColor(17, 21, 34, comp ? 238 : 255));
     QLinearGradient border(0, 0, width(), height());
-    border.setColorAt(0.0, QColor(125, 207, 255, 88));
-    border.setColorAt(1.0, QColor(187, 154, 247, 88));
-    p.setPen(QPen(border, 1.0));
+    border.setColorAt(0.0, QColor(125, 207, 255, comp ? 88 : 165));
+    border.setColorAt(1.0, QColor(187, 154, 247, comp ? 88 : 165));
+    p.setPen(QPen(border, comp ? 1.0 : 1.5));
     p.drawRoundedRect(r, 16, 16);
 }
 
@@ -69,6 +72,11 @@ void GlassPopup::showBelow(QWidget* anchor) {
         y = qMax(g.y() + m_pal.topBarHeight + 6, y);
     }
     move(x, y);
+    if (m_ewmh && m_ewmh->isComposited()) {
+        clearMask();
+    } else {
+        setMask(design::roundedRectMask(QRect(0, 0, width(), height()), 16));
+    }
     applySkipHints(false);
     show();
     raise();
@@ -206,7 +214,10 @@ NetworkPopup::NetworkPopup(ewmh::EwmhManager* ewmh, const theme::Palette& palett
     settingsBtn->setStyleSheet(bStyle);
     connect(settingsBtn, &QPushButton::clicked, this, [this]() {
         hide();
-        QProcess::startDetached("python3", {"/opt/coustom-os/de/settings.py", "--tab", "network"});
+        if (QFileInfo::exists("/usr/local/bin/coustom-settings"))
+            QProcess::startDetached("/usr/local/bin/coustom-settings", {"--tab", "network"});
+        else
+            QProcess::startDetached("python3", {"/opt/coustom-os/de/settings.py", "--tab", "network"});
     });
     btnRow->addWidget(settingsBtn);
     btnRow->addStretch(1);

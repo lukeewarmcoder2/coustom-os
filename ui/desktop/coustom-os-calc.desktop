@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+GenericName=Scientific Calculator
+Comment=Exact recursive-descent scientific calculator with history tape
+Exec=/usr/local/bin/coustom-calc
+Icon=accessories-calculator
+Terminal=false
+Categories=Utility;
+StartupNotify=true

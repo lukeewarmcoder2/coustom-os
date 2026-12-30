@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Stage 6 — Compile the native C++20 / Qt6 shell (`ui/`) inside the target
-# rootfs (matching Bookworm's glibc, Qt 6.4, and libX11) and install it to
-# /usr/local/bin/coustom-shell. Runs after stage 5, before stage 3.
+# Stage 6 — Compile the native C++20 / Qt6 shell and app suite (`ui/`) inside
+# the target rootfs (matching Bookworm's glibc, Qt 6.4, and libX11) and install
+# binaries + .desktop entries. Runs after stage 5, before stage 3.
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,11 +11,13 @@ require_root
 
 [[ -x ${ROOTFS_DIR}/usr/bin/env ]] || { log ERROR "No rootfs at ${ROOTFS_DIR}"; exit 1; }
 
-BIN="${ROOTFS_DIR}/usr/local/bin/coustom-shell"
-rm -f -- "${BIN}"
+UI_BINS=(coustom-shell coustom-files coustom-settings coustom-monitor coustom-notes coustom-calc coustom-about)
+for b in "${UI_BINS[@]}"; do
+    rm -f -- "${ROOTFS_DIR}/usr/local/bin/${b}"
+done
 
 if [[ $UI_SHELL != cpp ]]; then
-    log INFO "UI_SHELL=${UI_SHELL}: skipping C++20/Qt6 shell build (using de/session.py)."
+    log INFO "UI_SHELL=${UI_SHELL}: skipping C++20/Qt6 shell & apps build (using de/session.py)."
     exit 0
 fi
 
@@ -48,17 +50,29 @@ BUILD_DIR="$(mktemp -d "${ROOTFS_DIR}/tmp/ui-build.XXXXXX")"
 cp -a "${UI_SRC}/Makefile" "${UI_SRC}/src" "${BUILD_DIR}/"
 inner="/tmp/${BUILD_DIR##*/}"
 
-log INFO "Building C++20/Qt6 coustom-shell inside rootfs..."
+log INFO "Building C++20/Qt6 coustom-shell + native app suite inside rootfs..."
 chroot "${ROOTFS_DIR}" /usr/bin/env -i \
     PATH=/usr/local/bin:/usr/bin:/bin HOME="${inner}" \
     /bin/sh -c 'cd -- "$1" && make clean && make -j"$(nproc)"' \
     sh "${inner}" 2>&1 | tee -a "${LOG_DIR}/ui_build.log"
 
-[[ -x ${BUILD_DIR}/build/coustom-shell ]] || { log ERROR "coustom-shell binary was not produced."; exit 1; }
-if command -v strip >/dev/null 2>&1; then
-    strip --strip-unneeded "${BUILD_DIR}/build/coustom-shell" || true
+install -d -m 0755 "${ROOTFS_DIR}/usr/local/bin"
+for b in "${UI_BINS[@]}"; do
+    out="${BUILD_DIR}/build/${b}"
+    [[ -x ${out} ]] || { log ERROR "${b} binary was not produced."; exit 1; }
+    if command -v strip >/dev/null 2>&1; then
+        strip --strip-unneeded "${out}" || true
+    fi
+    install -m 0755 "${out}" "${ROOTFS_DIR}/usr/local/bin/${b}"
+done
+
+# Install native app .desktop entries and drop old duplicate Python filemanager entry.
+if [[ -d "${UI_SRC}/desktop" ]]; then
+    mkdir -p "${ROOTFS_DIR}/usr/share/applications"
+    rm -f "${ROOTFS_DIR}/usr/share/applications/coustom-os-filemanager.desktop"
+    for df in "${UI_SRC}/desktop"/*.desktop; do
+        [[ -f "$df" ]] && install -m 0644 "$df" "${ROOTFS_DIR}/usr/share/applications/"
+    done
 fi
 
-install -d -m 0755 "${ROOTFS_DIR}/usr/local/bin"
-install -m 0755 "${BUILD_DIR}/build/coustom-shell" "${BIN}"
-log INFO "coustom-shell installed to /usr/local/bin/coustom-shell."
+log INFO "Installed ${#UI_BINS[@]} native C++20/Qt6 binaries + desktop entries."

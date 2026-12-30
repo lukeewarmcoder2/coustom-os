@@ -1,13 +1,22 @@
 CXX      ?= g++
 PKG_CFG  ?= pkg-config
-TARGET   := build/coustom-shell
+
+SHELL_TARGET := build/coustom-shell
+APPS         := build/coustom-files build/coustom-settings build/coustom-monitor \
+                build/coustom-notes build/coustom-calc build/coustom-about
+ALL_TARGETS  := $(SHELL_TARGET) $(APPS)
 
 PKGS     := Qt6Widgets Qt6Gui Qt6Core x11
 CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -fPIC \
             $(shell $(PKG_CFG) --cflags $(PKGS)) -Isrc
 LDFLAGS  := $(shell $(PKG_CFG) --libs $(PKGS))
 
-MOC      := $(shell $(PKG_CFG) --variable=libexecdir Qt6Core 2>/dev/null)/moc
+QT_PKGS    := Qt6Widgets Qt6Gui Qt6Core
+APP_CFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -fPIC \
+              $(shell $(PKG_CFG) --cflags $(QT_PKGS)) -Isrc
+APP_LIBS   := $(shell $(PKG_CFG) --libs $(QT_PKGS))
+
+MOC := $(shell $(PKG_CFG) --variable=libexecdir Qt6Core 2>/dev/null)/moc
 ifeq ($(wildcard $(MOC)),)
   MOC := $(firstword $(wildcard /usr/lib/qt6/moc /usr/lib/x86_64-linux-gnu/qt6/libexec/moc moc-qt6 moc))
 endif
@@ -22,9 +31,11 @@ MOC_SRCS := $(patsubst src/%.hpp,build/moc_%.cpp,$(HEADERS))
 OBJECTS  := $(patsubst src/%.cpp,build/%.o,$(SOURCES)) \
             $(patsubst build/%.cpp,build/%.o,$(MOC_SRCS))
 
+SHARED_APP_OBJS := build/icons.o build/blood.o build/moc_blood.o
+
 .PHONY: all clean
 
-all: $(TARGET)
+all: $(ALL_TARGETS)
 
 build:
 	mkdir -p build
@@ -38,8 +49,26 @@ build/%.o: src/%.cpp | build
 build/moc_%.o: build/moc_%.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(TARGET): $(OBJECTS)
+$(SHELL_TARGET): $(OBJECTS)
 	$(CXX) $(OBJECTS) $(LDFLAGS) -o $@
+
+build/coustom-files: src/apps/files_main.cpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-settings: src/apps/settings_main.cpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-monitor: src/apps/monitor_main.cpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-notes: src/apps/notes_main.cpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-calc: src/apps/calc_main.cpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-about: src/apps/about_main.cpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
 clean:
 	rm -rf build

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=About OS
+GenericName=System Info
+Comment=Hardware specs, kernel, memory gauge, and Blood toolchain info
+Exec=/usr/local/bin/coustom-about
+Icon=dialog-information
+Terminal=false
+Categories=System;
+StartupNotify=true

@@ -668,18 +668,28 @@ class InstallerWizard(QWizard):
         self.addPage(install_page)
 
     def _apply_theme(self):
+        # Unified Midnight Glass tokens from ui/src/design.hpp (WCAG 2.1 AAA primary).
+        bg_canvas = "#131828"
+        bg_deep = "#0c0e18"
+        bg_card = "#181e31"
+        bg_side = "#0f1320"
+        fg = "#e4e8f7"
+        muted = "#8590b4"
+        accent = "#7dcfff"
+        accent_alt = "#bb9af7"
+
         palette = QPalette()
-        palette.setColor(QPalette.ColorRole.Window, QColor(settings["taskbar_bg"]))
-        palette.setColor(QPalette.ColorRole.WindowText, QColor(settings["taskbar_fg"]))
-        palette.setColor(QPalette.ColorRole.Base, QColor(settings["taskbar_hover"]))
-        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(settings["taskbar_bg"]))
-        palette.setColor(QPalette.ColorRole.Text, QColor(settings["taskbar_fg"]))
-        palette.setColor(QPalette.ColorRole.Button, QColor(settings["taskbar_hover"]))
-        palette.setColor(QPalette.ColorRole.ButtonText, QColor(settings["taskbar_fg"]))
-        palette.setColor(QPalette.ColorRole.Mid, QColor(settings["taskbar_hover"]))
-        palette.setColor(QPalette.ColorRole.Light, QColor(settings["taskbar_active"]))
-        palette.setColor(QPalette.ColorRole.Highlight, QColor(settings["taskbar_accent"]))
-        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#11111b"))
+        palette.setColor(QPalette.ColorRole.Window, QColor(bg_canvas))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(fg))
+        palette.setColor(QPalette.ColorRole.Base, QColor(bg_deep))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(bg_card))
+        palette.setColor(QPalette.ColorRole.Text, QColor(fg))
+        palette.setColor(QPalette.ColorRole.Button, QColor(bg_card))
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor(fg))
+        palette.setColor(QPalette.ColorRole.Mid, QColor(bg_side))
+        palette.setColor(QPalette.ColorRole.Light, QColor("#2a3352"))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(accent))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(bg_deep))
         self.setPalette(palette)
         app = QApplication.instance()
         if app is not None:
@@ -687,67 +697,73 @@ class InstallerWizard(QWizard):
 
         self.setStyleSheet(f"""
             QWizard, QWizardPage {{
-                background: {settings['taskbar_bg']};
-                color: {settings['taskbar_fg']};
-                font-size: {settings['font_size']}px;
+                background: {bg_canvas};
+                color: {fg};
+                font-size: 13px;
             }}
             QLabel {{
-                color: {settings['taskbar_fg']};
+                color: {fg};
                 background: transparent;
             }}
             QLineEdit, QComboBox, QTableWidget, QTextEdit {{
-                background: {settings['taskbar_hover']};
-                color: {settings['taskbar_fg']};
-                border: 1px solid {settings['taskbar_active']};
-                border-radius: {settings['border_radius']}px;
-                padding: 5px 8px;
-                selection-background-color: {settings['taskbar_accent']};
-                selection-color: #11111b;
+                background: {bg_deep};
+                color: {fg};
+                border: 1px solid rgba(255, 255, 255, 28);
+                border-radius: 8px;
+                padding: 6px 10px;
+                selection-background-color: {accent};
+                selection-color: {bg_deep};
             }}
             QLineEdit:focus, QComboBox:focus {{
-                border: 1px solid {settings['taskbar_accent']};
+                border: 1px solid {accent};
+            }}
+            QTableWidget {{
+                background: {bg_card};
+                border-radius: 12px;
             }}
             QTableWidget::item:selected {{
-                background: {settings['taskbar_active']};
-                color: {settings['taskbar_fg']};
+                background: rgba(125, 207, 255, 42);
+                color: {fg};
             }}
             QHeaderView::section {{
-                background: {settings['taskbar_active']};
-                color: {settings['taskbar_fg']};
+                background: {bg_side};
+                color: {muted};
                 border: none;
-                padding: 5px;
+                border-bottom: 1px solid rgba(255, 255, 255, 18);
+                padding: 6px 8px;
                 font-weight: bold;
             }}
             QProgressBar {{
-                background: {settings['taskbar_hover']};
-                color: {settings['taskbar_fg']};
-                border: 1px solid {settings['taskbar_active']};
-                border-radius: {settings['border_radius']}px;
+                background: rgba(255, 255, 255, 18);
+                color: {fg};
+                border: none;
+                border-radius: 6px;
                 text-align: center;
-                height: 22px;
+                height: 18px;
             }}
             QProgressBar::chunk {{
-                background: {settings['taskbar_accent']};
-                border-radius: {settings['border_radius'] - 1}px;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {accent}, stop:1 {accent_alt});
+                border-radius: 6px;
             }}
             QCheckBox {{
-                color: {settings['taskbar_fg']};
+                color: {fg};
                 spacing: 8px;
             }}
             QPushButton {{
-                background: {settings['taskbar_hover']};
-                color: {settings['taskbar_fg']};
-                border: 1px solid {settings['taskbar_active']};
-                border-radius: {settings['border_radius']}px;
+                background: {bg_card};
+                color: {fg};
+                border: 1px solid rgba(255, 255, 255, 26);
+                border-radius: 8px;
                 padding: 6px 16px;
             }}
             QPushButton:hover {{
-                background: {settings['taskbar_active']};
+                background: rgba(125, 207, 255, 38);
+                border-color: {accent};
             }}
             QPushButton:disabled {{
-                background: #232436;
-                color: #6c7086;
-                border: 1px solid #2b2d3f;
+                background: {bg_side};
+                color: {muted};
+                border: 1px solid rgba(255, 255, 255, 12);
             }}
         """)
 

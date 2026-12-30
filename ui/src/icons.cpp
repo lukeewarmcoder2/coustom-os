@@ -412,6 +412,30 @@ QIcon notes(int size) {
     return c.finish();
 }
 
+QIcon calculator(int size) {
+    Canvas c(size);
+    const qreal s = size / 36.0;
+    drawSquircle(c.p, size, QColor("#2a314a"), QColor("#151929"), QColor(125, 207, 255, 95));
+    // Display strip
+    c.p.setPen(Qt::NoPen);
+    c.p.setBrush(QColor("#0d1120"));
+    c.p.drawRoundedRect(QRectF(7.6 * s, 7.2 * s, 20.8 * s, 6.2 * s), 2.0 * s, 2.0 * s);
+    c.p.setBrush(QColor("#7dcfff"));
+    c.p.drawRoundedRect(QRectF(19.0 * s, 9.4 * s, 7.0 * s, 1.8 * s), 0.9 * s, 0.9 * s);
+    // 3x3 tactile keypad grid (exact spacing u = 6.2s, btn = 5.0s)
+    for (int r = 0; r < 3; ++r) {
+        for (int col = 0; col < 3; ++col) {
+            const qreal bx = 7.8 * s + col * 7.2 * s;
+            const qreal by = 15.6 * s + r * 4.8 * s;
+            if (col == 2 && r == 2) c.p.setBrush(QColor("#bb9af7"));
+            else if (col == 2) c.p.setBrush(QColor("#7dcfff"));
+            else c.p.setBrush(QColor(228, 232, 247, 175));
+            c.p.drawRoundedRect(QRectF(bx, by, 5.6 * s, 3.6 * s), 1.3 * s, 1.3 * s);
+        }
+    }
+    return c.finish();
+}
+
 QIcon sysinfo(int size) {
     Canvas c(size);
     const qreal s = size / 36.0;
@@ -523,18 +547,10 @@ QIcon power(const QColor& fg, int size) {
 }
 
 QIcon appIcon(const QString& name, const QString& iconName, const QString& category, int size) {
-    // 1. Prefer real freedesktop theme icon or explicit path when present.
-    if (!iconName.isEmpty()) {
-        if (QFileInfo::exists(iconName)) {
-            QIcon fileIcon(iconName);
-            if (!fileIcon.isNull()) return fileIcon;
-        }
-        const QIcon themed = QIcon::fromTheme(iconName);
-        if (!themed.isNull()) return themed;
-    }
-
-    // 2. Match bespoke handcrafted icons by app name or category.
+    // 1. Prefer bespoke unified Coustom squircle icons first so every built-in app
+    //    shares identical superellipse geometry, specular sheen, and rim lighting.
     const QString low = name.toLower();
+    if (low.contains("calc")) return calculator(size);
     if (low.contains("term") || low.contains("shell") || low.contains("console") || low.contains("alacritty")) {
         return terminal(size);
     }
@@ -562,11 +578,21 @@ QIcon appIcon(const QString& name, const QString& iconName, const QString& categ
     if (low.contains("music") || low.contains("audio") || low.contains("mpv") || low.contains("vlc") || low.contains("media")) {
         return music(size);
     }
-    if (low.contains("note") || low.contains("write") || low.contains("office")) {
+    if (low.contains("note") || low.contains("write")) {
         return notes(size);
     }
     if (low.contains("info") || low.contains("about") || low.contains("sys")) {
         return sysinfo(size);
+    }
+
+    // 2. For third-party apps, fall back to real freedesktop theme icons.
+    if (!iconName.isEmpty()) {
+        if (QFileInfo::exists(iconName)) {
+            QIcon fileIcon(iconName);
+            if (!fileIcon.isNull()) return fileIcon;
+        }
+        const QIcon themed = QIcon::fromTheme(iconName);
+        if (!themed.isNull()) return themed;
     }
 
     const QString cat = category.toLower();
