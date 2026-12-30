@@ -7,6 +7,8 @@ A bottom-anchored panel providing:
   • System tray area (right)  — clock, optional battery indicator
 """
 
+import json
+import shutil
 import subprocess
 import time
 
@@ -647,21 +649,42 @@ class Taskbar(QWidget):
         self.network_popup.update_status(status)
 
     def _update_battery(self):
-        bat_path = "/sys/class/power_supply/BAT0/capacity"
-        status_path = "/sys/class/power_supply/BAT0/status"
-        try:
-            with open(bat_path) as f:
-                pct = int(f.read().strip())
-        except (FileNotFoundError, ValueError, OSError):
-            self.battery_widget.hide()
-            return
-
+        pct = None
         charging = False
-        try:
-            with open(status_path) as f:
-                charging = f.read().strip().lower() == "charging"
-        except OSError:
-            pass
+        exe = shutil.which("coustom-status")
+        if exe:
+            try:
+                raw = subprocess.check_output(
+                    [exe, "battery", "--json"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=1.5,
+                )
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    if not data.get("present"):
+                        self.battery_widget.hide()
+                        return
+                    pct = max(0, min(100, int(data.get("percent", 0))))
+                    charging = bool(data.get("charging", False))
+            except Exception:
+                pct = None
+
+        if pct is None:
+            bat_path = "/sys/class/power_supply/BAT0/capacity"
+            status_path = "/sys/class/power_supply/BAT0/status"
+            try:
+                with open(bat_path) as f:
+                    pct = int(f.read().strip())
+            except (FileNotFoundError, ValueError, OSError):
+                self.battery_widget.hide()
+                return
+
+            try:
+                with open(status_path) as f:
+                    charging = f.read().strip().lower() == "charging"
+            except OSError:
+                pass
 
         self.battery_icon_label.setPixmap(make_battery_icon(pct, charging).pixmap(16, 16))
         self.battery_label.setText(f"{pct}%")

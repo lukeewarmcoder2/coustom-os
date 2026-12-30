@@ -1,0 +1,63 @@
+namespace status
+
+test "parses amixer playback muted and unmuted" {
+    let unmuted = "Simple mixer control 'Master',0\n  Capabilities: pvolume pswitch\n  Front Left: Playback 45000 [69%] [-10.00dB] [on]\n  Front Right: Playback 46000 [70%] [-9.50dB] [on]\n"
+    let v = parse_amixer_output(unmuted, "Master") ?? unavailable_volume("none")
+    assert v.available
+    assert v.percent == 70
+    assert !v.muted
+    assert v.has_switch
+    assert v.control == "Master"
+
+    let muted = "Simple mixer control 'PCM',0\n  Mono: Playback 0 [0%] [-9999.99dB] [off]\n"
+    let m = parse_amixer_output(muted, "PCM") ?? unavailable_volume("none")
+    assert m.available
+    assert m.percent == 0
+    assert m.muted
+    assert m.control == "PCM"
+}
+
+test "splits escaped nmcli terse fields" {
+    let parts = split_nmcli_terse("wlan0:wifi:connected:Home\\:5G\\\\Lab")
+    assert parts.len() == 4
+    assert parts[0] == "wlan0"
+    assert parts[1] == "wifi"
+    assert parts[2] == "connected"
+    assert parts[3] == "Home:5G\\Lab"
+}
+
+test "parses nmcli devices with wifi preference and loopback ignored" {
+    let out = "lo:loopback:connected (externally):lo\neth0:ethernet:connected:Wired\nwlan0:wifi:connected:Home\\:Net\n"
+    let parsed = parse_nmcli_devices(out)
+    assert parsed.connected
+    assert parsed.conn_type == "wifi"
+    assert parsed.device == "wlan0"
+    assert parsed.connection == "Home:Net"
+    assert parsed.has_wifi
+
+    assert parse_nmcli_wifi_enabled("enabled\n") == .Some(true)
+    assert parse_nmcli_wifi_enabled("DISABLED") == .Some(false)
+    assert parse_nmcli_wifi_enabled("weird") == .None
+}
+
+test "collects battery from MemFs including BAT1" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/sys/class/power_supply/BAT1")?
+        std.sys.write_text("/sys/class/power_supply/BAT1/capacity", "84\n")?
+        std.sys.write_text("/sys/class/power_supply/BAT1/status", "Charging\n")?
+        let b = collect_battery()
+        assert b.present
+        assert b.percent == 84
+        assert b.charging
+        assert b.status == "Charging"
+        assert b.name == "BAT1"
+    }
+}
+
+test "missing battery returns not present" {
+    provide { std.sys.MemFs } {
+        let b = collect_battery()
+        assert !b.present
+        assert b.percent == 0
+    }
+}

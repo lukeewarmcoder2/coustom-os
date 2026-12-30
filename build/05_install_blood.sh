@@ -16,6 +16,7 @@ LINKS=("${ROOTFS_DIR}/usr/local/bin/blood" "${ROOTFS_DIR}/usr/local/bin/clang")
 BLOOD_TOOLS=(
     "sysinfo:sysinfo.main:coustom-info"
     "apps:apps.main:coustom-apps"
+    "status:status.main:coustom-status"
 )
 
 # Always strip first so a cached rootfs cannot keep a stale toolchain or tool.

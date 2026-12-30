@@ -1,0 +1,507 @@
+/// `coustom-status`: report volume (amixer), network (nmcli), and battery (sysfs).
+namespace status
+
+priv const USAGE: str = "usage: coustom-status [volume|network|battery] [--json]\n"
+priv const VOL_TIMEOUT_NS: u64 = 2000000000
+priv const NET_TIMEOUT_NS: u64 = 2500000000
+
+@derive(std.Json)
+pub struct VolumeStatus {
+    pub available: bool,
+    pub percent: u64,
+    pub muted: bool,
+    pub control: str,
+    pub has_switch: bool,
+    pub detail: str,
+}
+
+@derive(std.Json)
+pub struct NetworkStatus {
+    pub available: bool,
+    pub connected: bool,
+    pub conn_type: str,
+    pub device: str,
+    pub connection: str,
+    pub wifi_available: bool,
+    pub wifi_enabled: bool,
+    pub detail: str,
+}
+
+@derive(std.Json)
+pub struct BatteryStatus {
+    pub present: bool,
+    pub percent: u64,
+    pub charging: bool,
+    pub status: str,
+    pub name: str,
+}
+
+@derive(std.Json)
+pub struct Snapshot {
+    pub volume: VolumeStatus,
+    pub network: NetworkStatus,
+    pub battery: BatteryStatus,
+}
+
+priv struct ParsedDevices {
+    connected: bool,
+    conn_type: str,
+    device: str,
+    connection: str,
+    has_wifi: bool,
+}
+
+priv enum CmdOutcome {
+    Ok(str),
+    NotFound,
+    TimedOut,
+    Failed(str),
+}
+
+/// Lowercases ASCII letters without corrupting UTF-8 sequences.
+priv fn ascii_lower(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => text.clone(),
+    }
+}
+
+priv fn unavailable_volume(detail: str) -> VolumeStatus {
+    VolumeStatus {
+        available: false,
+        percent: 0,
+        muted: false,
+        control: "Master",
+        has_switch: true,
+        detail: detail.clone(),
+    }
+}
+
+priv fn unavailable_network(detail: str) -> NetworkStatus {
+    NetworkStatus {
+        available: false,
+        connected: false,
+        conn_type: "",
+        device: "",
+        connection: "",
+        wifi_available: false,
+        wifi_enabled: false,
+        detail: detail.clone(),
+    }
+}
+
+priv fn missing_battery() -> BatteryStatus {
+    BatteryStatus {
+        present: false,
+        percent: 0,
+        charging: false,
+        status: "",
+        name: "",
+    }
+}
+
+/// Splits an `nmcli -t` line on unescaped colons.
+pub fn split_nmcli_terse(line: str) -> Vec<str> {
+    let fields: Vec<str> = []
+    let buf = std.bytes.Bytes.new()
+    let escaped = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if escaped {
+            buf.push_byte(b)
+            escaped = false
+        } else if b == 92 {
+            escaped = true
+        } else if b == 58 {
+            fields.push(std.text.from_utf8_lossy(buf.view_of()))
+            buf.clear()
+        } else {
+            buf.push_byte(b)
+        }
+    }
+    if escaped {
+        buf.push_byte(92)
+    }
+    fields.push(std.text.from_utf8_lossy(buf.view_of()))
+    fields
+}
+
+/// Extracts all `[N%]` (1..=3 ASCII digits) percentages from `text`.
+priv fn extract_percents(text: str) -> Vec<u64> {
+    let vals: Vec<u64> = []
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        if text.byte(i) == 91 {
+            let j = i + 1
+            let acc: u64 = 0
+            let digits: u64 = 0
+            while j < n && digits < 3 {
+                let b = text.byte(j)
+                if b >= 48 && b <= 57 {
+                    acc = acc * 10 + (b - 48).to_u64()
+                    digits += 1
+                    j += 1
+                } else {
+                    break
+                }
+            }
+            if digits > 0 && j + 1 < n && text.byte(j) == 37 && text.byte(j + 1) == 93 {
+                vals.push(acc)
+                i = j + 2
+                continue
+            }
+        }
+        i += 1
+    }
+    vals
+}
+
+/// Parses `amixer sget <control>` output into a `VolumeStatus`.
+pub fn parse_amixer_output(output: str, control: str) -> Option<VolumeStatus> {
+    if output.is_empty() {
+        return .None
+    }
+    let playback = ""
+    for line in output.lines() {
+        if line.contains("Playback") && line.contains("%") {
+            playback.push(line)
+            playback.push("\n")
+        }
+    }
+    let scan = if !playback.is_empty() { playback } else { output.clone() }
+    let pcts = extract_percents(scan)
+    if pcts.is_empty() {
+        return .None
+    }
+    let sum: u64 = 0
+    for v in pcts {
+        sum += v
+    }
+    let count = pcts.len()
+    let avg = (sum + count / 2) / count
+    let pct = if avg > 100 { 100 } else { avg }
+    let has_switch = output.contains("pswitch") || scan.contains("[on]") || scan.contains("[off]")
+    let muted = scan.contains("[off]")
+    .Some(VolumeStatus {
+        available: true,
+        percent: pct,
+        muted: muted,
+        control: control.clone(),
+        has_switch: has_switch,
+        detail: "",
+    })
+}
+
+/// Parses `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device status`.
+priv fn parse_nmcli_devices(output: str) -> ParsedDevices {
+    let has_wifi = false
+    let wifi_dev = ""
+    let wifi_conn = ""
+    let wifi_found = false
+
+    let eth_dev = ""
+    let eth_conn = ""
+    let eth_found = false
+
+    let other_type = ""
+    let other_dev = ""
+    let other_conn = ""
+    let other_found = false
+
+    for raw in output.lines() {
+        let line = raw.trim()
+        if line.is_empty() {
+            continue
+        }
+        let parts = split_nmcli_terse(line)
+        if parts.len() < 4 {
+            continue
+        }
+        let dev = parts.get_cloned(0) ?? ""
+        let dev_type = ascii_lower(parts.get_cloned(1) ?? "")
+        let state = ascii_lower(parts.get_cloned(2) ?? "")
+        let conn = parts.get_cloned(3) ?? ""
+
+        if dev_type == "loopback" {
+            continue
+        }
+        if dev_type == "wifi" {
+            has_wifi = true
+        }
+        if state.starts_with("connected") {
+            if dev_type == "wifi" && !wifi_found {
+                wifi_dev = dev
+                wifi_conn = conn
+                wifi_found = true
+            } else if dev_type == "ethernet" && !eth_found {
+                eth_dev = dev
+                eth_conn = conn
+                eth_found = true
+            } else if dev_type != "bridge" && dev_type != "tun" && !other_found {
+                other_type = dev_type
+                other_dev = dev
+                other_conn = conn
+                other_found = true
+            }
+        }
+    }
+
+    if wifi_found {
+        return ParsedDevices {
+            connected: true, conn_type: "wifi", device: wifi_dev, connection: wifi_conn, has_wifi: has_wifi,
+        }
+    }
+    if eth_found {
+        return ParsedDevices {
+            connected: true, conn_type: "ethernet", device: eth_dev, connection: eth_conn, has_wifi: has_wifi,
+        }
+    }
+    if other_found {
+        return ParsedDevices {
+            connected: true, conn_type: other_type, device: other_dev, connection: other_conn, has_wifi: has_wifi,
+        }
+    }
+    ParsedDevices {
+        connected: false, conn_type: "", device: "", connection: "", has_wifi: has_wifi,
+    }
+}
+
+/// Parses `nmcli radio wifi` output.
+pub fn parse_nmcli_wifi_enabled(output: str) -> Option<bool> {
+    let val = ascii_lower(output.trim())
+    if val == "enabled" {
+        return .Some(true)
+    }
+    if val == "disabled" {
+        return .Some(false)
+    }
+    .None
+}
+
+priv fn run_cmd(program: str, args: [str], timeout_ns: u64) -> CmdOutcome needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, timeout_ns)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => match kind {
+            .NotFound => return .NotFound,
+            .TimedOut => return .TimedOut,
+            _ => return .Failed(kind.message()),
+        },
+    }
+    if out.timed_out {
+        return .TimedOut
+    }
+    match out.status {
+        .Code { code } => {
+            if code == 0 {
+                .Ok(out.stdout)
+            } else {
+                .Failed(out.stderr.trim())
+            }
+        },
+        _ => .Failed(out.stderr.trim()),
+    }
+}
+
+/// Queries ALSA playback volume via `amixer` (`Master`, falling back to `PCM`).
+pub fn collect_volume() -> VolumeStatus needs { std.sys.Process } {
+    let last_err = "Audio unavailable"
+    for control in ["Master", "PCM"] {
+        match run_cmd("amixer", ["sget", control.clone()], VOL_TIMEOUT_NS) {
+            .Ok(stdout) => {
+                if parse_amixer_output(stdout, control) is .Some(v) {
+                    return v
+                }
+                last_err = "Unable to parse ${control} mixer"
+            },
+            .NotFound => return unavailable_volume("amixer not installed"),
+            .TimedOut => return unavailable_volume("amixer timed out"),
+            .Failed(msg) => {
+                last_err = if msg.is_empty() { "No ${control} control" } else { msg }
+            },
+        }
+    }
+    unavailable_volume(last_err)
+}
+
+/// Queries active connection and Wi-Fi radio state via `nmcli`.
+pub fn collect_network() -> NetworkStatus needs { std.sys.Process } {
+    let stdout = match run_cmd(
+        "nmcli",
+        ["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"],
+        NET_TIMEOUT_NS,
+    ) {
+        .Ok(s) => s,
+        .NotFound => return unavailable_network("nmcli not installed"),
+        .TimedOut => return unavailable_network("nmcli timed out"),
+        .Failed(msg) => {
+            let reason = if msg.is_empty() { "NetworkManager unavailable" } else { msg }
+            return unavailable_network(reason)
+        },
+    }
+
+    let parsed = parse_nmcli_devices(stdout)
+    let wifi_available = parsed.has_wifi
+    let wifi_enabled = false
+    if parsed.has_wifi {
+        match run_cmd("nmcli", ["radio", "wifi"], NET_TIMEOUT_NS) {
+            .Ok(w_out) => {
+                if parse_nmcli_wifi_enabled(w_out) is .Some(enabled) {
+                    wifi_enabled = enabled
+                } else {
+                    wifi_available = false
+                }
+            },
+            _ => {
+                wifi_available = false
+            },
+        }
+    }
+
+    let detail = if parsed.connected {
+        let label = if !parsed.connection.is_empty() { parsed.connection.clone() } else { parsed.device.clone() }
+        if !parsed.connection.is_empty() && !parsed.device.is_empty() {
+            "${label} (${parsed.device})"
+        } else {
+            label
+        }
+    } else {
+        "Disconnected"
+    }
+
+    NetworkStatus {
+        available: true,
+        connected: parsed.connected,
+        conn_type: parsed.conn_type,
+        device: parsed.device,
+        connection: parsed.connection,
+        wifi_available: wifi_available,
+        wifi_enabled: wifi_enabled,
+        detail: detail.clone(),
+    }
+}
+
+/// Reads the first `BAT*` entry under `/sys/class/power_supply`.
+pub fn collect_battery() -> BatteryStatus needs { std.sys.Fs } {
+    let base = "/sys/class/power_supply"
+    let items = std.sys.Fs.list(base) catch {
+        std.sys.IoError { .. } => return missing_battery(),
+    }
+    items.sort_by_key { item => item.name.clone() }
+    for item in items {
+        if !item.name.starts_with("BAT") {
+            continue
+        }
+        let dir = std.path.join(base, item.name)
+        let cap_raw = std.sys.Fs.read_text(std.path.join(dir, "capacity")) catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        let pct = std.num.parse_u64(cap_raw.trim()) catch {
+            std.Malformed { .. } => continue,
+            std.Overflow { .. } => continue,
+        }
+        let st_raw = std.sys.Fs.read_text(std.path.join(dir, "status")) catch {
+            std.sys.IoError { .. } => "Unknown",
+            std.Malformed { .. } => "Unknown",
+        }
+        let st = st_raw.trim()
+        let charging = ascii_lower(st) == "charging"
+        return BatteryStatus {
+            present: true,
+            percent: if pct > 100 { 100 } else { pct },
+            charging: charging,
+            status: st,
+            name: item.name.clone(),
+        }
+    }
+    missing_battery()
+}
+
+priv fn render_volume(v: VolumeStatus) -> str {
+    if !v.available {
+        return "Volume: unavailable (${v.detail})\n"
+    }
+    let state = if v.muted { "muted" } else { "unmuted" }
+    "Volume: ${v.percent}% (${state}, ${v.control})\n"
+}
+
+priv fn render_network(n: NetworkStatus) -> str {
+    if !n.available {
+        return "Network: unavailable (${n.detail})\n"
+    }
+    if n.connected {
+        return "Network: ${n.conn_type} — ${n.detail}\n"
+    }
+    "Network: ${n.detail}\n"
+}
+
+priv fn render_battery(b: BatteryStatus) -> str {
+    if !b.present {
+        return "Battery: none\n"
+    }
+    let st = if b.status.is_empty() { "Unknown" } else { b.status.clone() }
+    "Battery: ${b.percent}% (${st}, ${b.name})\n"
+}
+
+/// Exit status: 0 on success, 1 if stdout fails, 2 on bad arguments.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args = std.os.args()
+    let json = false
+    let section = "all"
+    for i in 0..args.len() {
+        let arg = args.get_cloned(i) ?? ""
+        if arg == "--json" {
+            json = true
+        } else if (arg == "volume" || arg == "network" || arg == "battery") && section == "all" {
+            section = arg
+        } else {
+            std.sys.Stdio.eprintln(USAGE.trim())
+            return 2
+        }
+    }
+
+    let out = if section == "volume" {
+        let v = collect_volume()
+        if json { "${std.json.encode(v)}\n" } else { render_volume(v) }
+    } else if section == "network" {
+        let n = collect_network()
+        if json { "${std.json.encode(n)}\n" } else { render_network(n) }
+    } else if section == "battery" {
+        let b = collect_battery()
+        if json { "${std.json.encode(b)}\n" } else { render_battery(b) }
+    } else {
+        let snap = Snapshot {
+            volume: collect_volume(),
+            network: collect_network(),
+            battery: collect_battery(),
+        }
+        if json {
+            "${std.json.encode(snap)}\n"
+        } else {
+            let txt = render_volume(snap.volume)
+            txt.push(render_network(snap.network))
+            txt.push(render_battery(snap.battery))
+            txt
+        }
+    }
+
+    try {
+        std.sys.Stdio.write_out(out)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

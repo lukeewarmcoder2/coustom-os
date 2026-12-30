@@ -9,8 +9,10 @@ Provides:
 """
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -129,8 +131,35 @@ def parse_amixer_output(output: str, control: str = "Master") -> VolumeStatus | 
     )
 
 
+def _query_blood_status(section: str, timeout: float) -> dict | None:
+    exe = shutil.which("coustom-status")
+    if not exe:
+        return None
+    try:
+        raw = subprocess.check_output(
+            [exe, section, "--json"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+        )
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
 def query_volume(timeout: float = 2.0) -> VolumeStatus:
-    """Query ALSA volume via amixer (Master, falling back to PCM)."""
+    """Query ALSA volume via Blood ``coustom-status`` (fallback: amixer)."""
+    blood = _query_blood_status("volume", timeout=max(2.5, timeout + 0.5))
+    if blood is not None:
+        return VolumeStatus(
+            available=bool(blood.get("available", False)),
+            percent=max(0, min(100, int(blood.get("percent", 0)))),
+            muted=bool(blood.get("muted", False)),
+            control=str(blood.get("control") or "Master"),
+            has_switch=bool(blood.get("has_switch", True)),
+            detail=str(blood.get("detail") or ""),
+        )
     last_err = "Audio unavailable"
     for control in ("Master", "PCM"):
         ok, stdout, stderr = _run_cmd(["amixer", "sget", control], timeout=timeout)
@@ -216,7 +245,19 @@ def parse_nmcli_wifi_enabled(output: str) -> bool | None:
 
 
 def query_network_status(timeout: float = _SUBPROCESS_TIMEOUT) -> NetworkStatus:
-    """Query active network state and Wi-Fi radio state via nmcli."""
+    """Query network state via Blood ``coustom-status`` (fallback: nmcli)."""
+    blood = _query_blood_status("network", timeout=max(3.5, timeout + 1.0))
+    if blood is not None:
+        return NetworkStatus(
+            available=bool(blood.get("available", False)),
+            connected=bool(blood.get("connected", False)),
+            conn_type=str(blood.get("conn_type") or ""),
+            device=str(blood.get("device") or ""),
+            connection=str(blood.get("connection") or ""),
+            wifi_available=bool(blood.get("wifi_available", False)),
+            wifi_enabled=bool(blood.get("wifi_enabled", False)),
+            detail=str(blood.get("detail") or ""),
+        )
     ok, stdout, stderr = _run_cmd(
         ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"],
         timeout=timeout,
