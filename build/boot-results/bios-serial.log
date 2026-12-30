@@ -1,25 +1,24 @@
 @@PROBE_START
 de_running=yes
 mem_total_mib=960
-mem_used_mib=281
+mem_used_mib=282
 failed_units=0
 --- failed units
 --- boot time
-Startup finished in 3.536s (kernel) + 1.835s (userspace) = 5.371s 
-graphical.target reached after 1.766s in userspace.
+Startup finished in 3.742s (kernel) + 1.884s (userspace) = 5.627s 
+graphical.target reached after 1.810s in userspace.
 --- top RSS (KiB)
-80020 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.RRkY7Pi7bn
-67092 python3 /opt/coustom-os/de/session.py
-19932 /usr/sbin/NetworkManager --no-daemon
-19808 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
-12080 /sbin/init
-10548 /lib/systemd/systemd --user
- 8488 /lib/systemd/systemd-journald
- 8040 /lib/systemd/systemd-logind
- 6056 /lib/systemd/systemd-udevd
- 5960 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
- 4340 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+77828 /usr/lib/xorg/Xorg -nolisten tcp :0 vt1 -keeptty -auth /tmp/serverauth.Wev9KqWQz2
+65860 python3 /opt/coustom-os/de/session.py
+20424 /usr/bin/openbox --startup /usr/lib/x86_64-linux-gnu/openbox-autostart OPENBOX
+19680 /usr/sbin/NetworkManager --no-daemon
+12068 /sbin/init
+10560 /lib/systemd/systemd --user
+ 8556 /lib/systemd/systemd-journald
+ 7996 /lib/systemd/systemd-logind
+ 6072 /sbin/wpa_supplicant -u -s -O DIR=/run/wpa_supplicant GROUP=netdev
+ 6020 /lib/systemd/systemd-udevd
+ 4392 /usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
  4292 ps -eo rss=,args= --sort=-rss
 --- errors
-Dec 30 06:19:18 coderslaptop login[443]: pam_env(login:session): Unable to open env file: /etc/default/locale: No such file or directory
 @@PROBE_END
