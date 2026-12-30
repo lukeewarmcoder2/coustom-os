@@ -1,0 +1,90 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+namespace coustom::blood {
+
+struct AppEntry {
+    QString id;
+    QString name;
+    QString launchCmd;
+    QString icon;
+    QString category;
+    QString comment;
+};
+
+struct VolumeStatus {
+    bool available = false;
+    int percent = 0;
+    bool muted = false;
+    QString control = "Master";
+    QString detail;
+};
+
+struct NetworkStatus {
+    bool available = false;
+    bool connected = false;
+    QString connType;
+    QString device;
+    QString connection;
+    bool wifiAvailable = false;
+    bool wifiEnabled = false;
+    QString detail;
+};
+
+struct BatteryStatus {
+    bool present = false;
+    int percent = 0;
+    bool charging = false;
+    QString status;
+};
+
+struct StatusSnapshot {
+    VolumeStatus volume;
+    NetworkStatus network;
+    BatteryStatus battery;
+};
+
+struct ConfigData {
+    QString wallpaper;
+    QString wallpaperMode = "fill";
+    QString desktopBg = "#0c0e18";
+    QString accent = "#7dcfff";
+    int fontSize = 10;
+    QString fontFamily = "Sans";
+};
+
+class BloodClient : public QObject {
+    Q_OBJECT
+public:
+    explicit BloodClient(QObject* parent = nullptr);
+
+    void refreshStatus();
+    void refreshApps();
+    void setVolume(int percent, const QString& control = "Master");
+    void toggleMute(const QString& control = "Master");
+    void setWifiEnabled(bool enabled);
+
+    ConfigData loadConfig() const;
+    void setConfigValue(const QString& key, const QString& value);
+    QString configPath() const;
+
+signals:
+    void statusUpdated(const coustom::blood::StatusSnapshot& snapshot);
+    void appsLoaded(const QVector<coustom::blood::AppEntry>& apps);
+    void volumeChanged(const coustom::blood::VolumeStatus& volume);
+    void networkChanged(const coustom::blood::NetworkStatus& network);
+
+private:
+    static QString findBinary(const QString& name);
+    void runJson(const QString& binary, const QStringList& args,
+                 std::function<void(const QByteArray&)> onOk);
+
+    bool m_statusBusy = false;
+    bool m_appsBusy = false;
+};
+
+}  // namespace coustom::blood

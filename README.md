@@ -67,3 +67,18 @@ with it.
   `docs/decisions/ADR-001-display-server-choice.md`.
 - DE packages are installed but nothing is launched yet — Phase 2 wires
   Openbox's autostart to the taskbar/start-menu processes.
+
+## New C++20 / Qt6 shell (`ui/`)
+
+Side-by-side native shell prototype (Garuda-inspired cyan/violet accents over a
+macOS-style midnight glass top bar, floating dock, Spotlight launcher, and
+procedural aurora wallpaper) powered asynchronously by all 5 Blood JSON helpers,
+with event-driven X11 window tracking (`QSocketNotifier`, zero polling).
+
+```bash
+cd ui
+make -j$(nproc)
+./build/coustom-shell
+```
+
+`de/` remains the active ISO session until you choose to cut over.
