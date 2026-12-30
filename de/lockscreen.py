@@ -16,6 +16,7 @@ Security note:
 from __future__ import annotations
 
 import errno
+import fcntl
 import getpass
 import os
 import pty
@@ -23,6 +24,7 @@ import select
 import signal
 import subprocess
 import sys
+import termios
 import time
 from typing import Callable
 
@@ -37,7 +39,7 @@ from config import settings
 from icons import make_lock_icon
 
 
-def verify_password(username: str, password: str, timeout: float = 6.0) -> tuple[bool, str]:
+def verify_password(username: str, password: str, timeout: float = 12.0) -> tuple[bool, str]:
     """Verify *username*'s login password using ``/bin/su`` on a PTY."""
     if not password:
         return False, "Enter your password."
@@ -45,6 +47,20 @@ def verify_password(username: str, password: str, timeout: float = 6.0) -> tuple
     su_bin = "/bin/su" if os.path.isfile("/bin/su") else "su"
     master_fd, slave_fd = pty.openpty()
     proc: subprocess.Popen | None = None
+
+    def _setup_ctty() -> None:
+        os.setsid()
+        try:
+            fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+        except OSError:
+            pass
+
+    child_env = {
+        "PATH": os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+        "LC_ALL": "C",
+        "LANG": "C",
+    }
+
     try:
         proc = subprocess.Popen(
             [su_bin, "-s", "/bin/sh", "-c", "true", username],
@@ -52,7 +68,8 @@ def verify_password(username: str, password: str, timeout: float = 6.0) -> tuple
             stdout=slave_fd,
             stderr=slave_fd,
             close_fds=True,
-            start_new_session=True,
+            env=child_env,
+            preexec_fn=_setup_ctty,
         )
         os.close(slave_fd)
         slave_fd = -1
@@ -75,17 +92,25 @@ def verify_password(username: str, password: str, timeout: float = 6.0) -> tuple
                     break
                 buf += chunk
                 if not sent_pw and b"password" in buf.lower():
-                    os.write(master_fd, password.encode("utf-8") + b"\n")
+                    payload = password.encode("utf-8") + b"\n"
+                    view = memoryview(payload)
+                    written = 0
+                    while written < len(payload):
+                        written += os.write(master_fd, view[written:])
                     sent_pw = True
             elif proc.poll() is not None:
                 break
 
-        if proc.poll() is None:
+        # After EIO/EOF on the PTY slave, the child may still be exiting;
+        # wait for it rather than misreporting exit as a timeout.
+        try:
+            rc = proc.wait(timeout=max(0.5, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=1.0)
             return False, "Authentication timed out."
 
-        if proc.returncode == 0:
+        if rc == 0:
             return True, ""
         return False, "Incorrect password."
     except FileNotFoundError:
