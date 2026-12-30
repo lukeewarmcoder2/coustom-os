@@ -5,6 +5,7 @@
 #include "dock.hpp"
 #include "ewmh.hpp"
 #include "launcher.hpp"
+#include "notifications.hpp"
 #include "popups.hpp"
 #include "theme.hpp"
 #include "topbar.hpp"
@@ -43,6 +44,7 @@ private:
     CalendarPopup* m_calPopup = nullptr;
     VolumePopup* m_volPopup = nullptr;
     NetworkPopup* m_netPopup = nullptr;
+    NotificationDaemon* m_notifications = nullptr;
     QTimer m_statusTimer;
 };
 

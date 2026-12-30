@@ -11,7 +11,7 @@ require_root
 
 [[ -x ${ROOTFS_DIR}/usr/bin/env ]] || { log ERROR "No rootfs at ${ROOTFS_DIR}"; exit 1; }
 
-UI_BINS=(coustom-shell coustom-files coustom-settings coustom-monitor coustom-notes coustom-calc coustom-about)
+UI_BINS=(coustom-shell coustom-files coustom-settings coustom-monitor coustom-notes coustom-calc coustom-about coustom-lock)
 for b in "${UI_BINS[@]}"; do
     rm -f -- "${ROOTFS_DIR}/usr/local/bin/${b}"
 done

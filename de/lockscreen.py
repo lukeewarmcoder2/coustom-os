@@ -483,6 +483,17 @@ class LockScreen(QWidget):
 
 
 def main() -> int:
+    # Isolated PAM check entrypoint for the native C++20/Qt6 lock screen UI.
+    # Reads the password strictly from stdin (never argv/env/disk) and reuses
+    # the live-verified verify_password() helper.
+    if len(sys.argv) == 2 and sys.argv[1] == "--check-stdin":
+        pw = sys.stdin.readline().rstrip("\r\n")
+        ok, err = verify_password(getpass.getuser(), pw)
+        if ok:
+            return 0
+        sys.stderr.write((err or "Incorrect password.") + "\n")
+        return 1
+
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     app = QApplication(sys.argv)

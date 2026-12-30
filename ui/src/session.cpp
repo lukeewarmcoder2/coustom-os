@@ -1,5 +1,6 @@
 #include "session.hpp"
 
+#include <QFileInfo>
 #include <QProcess>
 
 namespace coustom::ui {
@@ -90,6 +91,10 @@ void ShellSession::start() {
     m_dock->show();
     m_desktop->lower();
 
+    // Start integrated D-Bus notification daemon (org.freedesktop.Notifications)
+    m_notifications = new NotificationDaemon(&m_ewmh, m_pal, this);
+    m_notifications->start();
+
     // Initial async Blood hydration + light 10s single-spawn parallel status refresh
     syncWindows();
     m_blood.refreshApps();
@@ -125,7 +130,11 @@ void ShellSession::togglePopup(GlassPopup* popup, QWidget* anchor) {
 
 void ShellSession::lockSession() {
     closePopups();
-    QProcess::startDetached("python3", {"/opt/coustom-os/de/lockscreen.py"});
+    if (QFileInfo::exists("/usr/local/bin/coustom-lock")) {
+        QProcess::startDetached("/usr/local/bin/coustom-lock", {});
+    } else {
+        QProcess::startDetached("python3", {"/opt/coustom-os/de/lockscreen.py"});
+    }
 }
 
 }  // namespace coustom::ui

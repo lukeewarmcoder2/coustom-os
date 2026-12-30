@@ -3,10 +3,11 @@ PKG_CFG  ?= pkg-config
 
 SHELL_TARGET := build/coustom-shell
 APPS         := build/coustom-files build/coustom-settings build/coustom-monitor \
-                build/coustom-notes build/coustom-calc build/coustom-about
+                build/coustom-notes build/coustom-calc build/coustom-about \
+                build/coustom-lock
 ALL_TARGETS  := $(SHELL_TARGET) $(APPS)
 
-PKGS     := Qt6Widgets Qt6Gui Qt6Core x11
+PKGS     := Qt6Widgets Qt6Gui Qt6Core Qt6DBus x11
 CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -fPIC \
             $(shell $(PKG_CFG) --cflags $(PKGS)) -Isrc
 LDFLAGS  := $(shell $(PKG_CFG) --libs $(PKGS))
@@ -22,10 +23,11 @@ ifeq ($(wildcard $(MOC)),)
 endif
 
 HEADERS  := src/blood.hpp src/ewmh.hpp src/desktop.hpp src/topbar.hpp \
-            src/dock.hpp src/launcher.hpp src/popups.hpp src/session.hpp
+            src/dock.hpp src/launcher.hpp src/popups.hpp src/notifications.hpp \
+            src/session.hpp
 SOURCES  := src/main.cpp src/icons.cpp src/blood.cpp src/ewmh.cpp \
             src/desktop.cpp src/topbar.cpp src/dock.cpp src/launcher.cpp \
-            src/popups.cpp src/session.cpp
+            src/popups.cpp src/notifications.cpp src/session.cpp
 
 MOC_SRCS := $(patsubst src/%.hpp,build/moc_%.cpp,$(HEADERS))
 OBJECTS  := $(patsubst src/%.cpp,build/%.o,$(SOURCES)) \
@@ -68,6 +70,9 @@ build/coustom-calc: src/apps/calc_main.cpp src/design.hpp $(SHARED_APP_OBJS) | b
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
 build/coustom-about: src/apps/about_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-lock: src/apps/lock_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
 clean:
