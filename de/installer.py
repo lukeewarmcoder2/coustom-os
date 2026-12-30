@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+"""
+Coustom OS — Live-to-Disk Installer Wizard (Phase 4.4).
+
+PyQt6 frontend around ``/usr/local/sbin/coustom-install``. Collects disk,
+account, hostname, timezone, and confirmation inputs, then streams live
+``@@PROGRESS`` updates from the root backend script.
+
+Pass ``--dry-run`` to step through the wizard and run backend validation
+without erasing any disk.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from PyQt6.QtCore import QProcess, Qt
+from PyQt6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QFormLayout, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar,
+    QPushButton, QTableWidget, QTableWidgetItem, QTextEdit,
+    QVBoxLayout, QWizard, QWizardPage,
+)
+
+from config import settings
+
+_USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_RESERVED_USERS = frozenset({
+    "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail",
+    "news", "uucp", "proxy", "www-data", "backup", "list", "irc", "gnats",
+    "nobody",
+})
+_MIN_DISK_BYTES = 8 * 1024 * 1024 * 1024
+_DEFAULT_BACKEND = Path("/usr/local/sbin/coustom-install")
+_REPO_BACKEND = Path(__file__).resolve().parent.parent / "tools" / "installer" / "coustom-install.sh"
+_CONFIRM_TOKEN = "YES_ERASE_DISK"
+
+
+def find_backend() -> Path | None:
+    if _DEFAULT_BACKEND.is_file():
+        return _DEFAULT_BACKEND
+    if _REPO_BACKEND.is_file():
+        return _REPO_BACKEND
+    return None
+
+
+def detect_boot_mode() -> str:
+    return "uefi" if os.path.isdir("/sys/firmware/efi/efivars") else "bios"
+
+
+def list_installable_disks() -> list[dict]:
+    """Query ``lsblk`` for whole block disks and flag unsafe live/mounted ones."""
+    if not shutil.which("lsblk"):
+        return []
+    try:
+        raw = subprocess.check_output(
+            ["lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,SIZE,MODEL,TRAN,RO,MOUNTPOINTS"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5.0,
+        )
+        data = json.loads(raw)
+    except Exception:
+        return []
+
+    def collect_mounts(node: dict) -> list[str]:
+        mounts = [m for m in (node.get("mountpoints") or []) if m]
+        for child in node.get("children") or []:
+            mounts.extend(collect_mounts(child))
+        return mounts
+
+    disks: list[dict] = []
+    for node in data.get("blockdevices") or []:
+        if node.get("type") != "disk":
+            continue
+        size = int(node.get("size") or 0)
+        mounts = collect_mounts(node)
+        reason = ""
+        if node.get("ro"):
+            reason = "Read-only"
+        elif any(m == "/" or m.startswith("/run/live") for m in mounts):
+            reason = "Live/root disk"
+        elif mounts:
+            reason = f"Mounted ({', '.join(mounts[:2])})"
+        elif size < _MIN_DISK_BYTES:
+            reason = "Too small (< 8 GiB)"
+
+        disks.append({
+            "path": str(node.get("path") or f"/dev/{node.get('name', '')}"),
+            "model": str(node.get("model") or "Generic Disk").strip(),
+            "tran": str(node.get("tran") or "").strip(),
+            "size_bytes": size,
+            "size_label": f"{size / (1024 ** 3):.1f} GiB",
+            "blocked_reason": reason,
+        })
+    return disks
+
+
+def list_timezones() -> list[str]:
+    base = Path("/usr/share/zoneinfo")
+    if not base.is_dir():
+        return ["UTC"]
+    zones = {"UTC"}
+    for region in ("Africa", "America", "Antarctica", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific"):
+        rdir = base / region
+        if not rdir.is_dir():
+            continue
+        for entry in rdir.rglob("*"):
+            if entry.is_file():
+                zones.add(str(entry.relative_to(base)))
+    return sorted(zones)
+
+
+def validate_account(username: str, hostname: str, pw1: str, pw2: str) -> str:
+    """Return an error message string, or '' when all account fields are valid."""
+    if not _USERNAME_RE.match(username):
+        return "Username must start with a lowercase letter or '_' (max 32 chars, a-z, 0-9, '_', '-')."
+    if username in _RESERVED_USERS or username.startswith("systemd-"):
+        return f"Username '{username}' is reserved."
+    if not _HOSTNAME_RE.match(hostname):
+        return "Hostname must be a valid alphanumeric label (hyphens allowed inside)."
+    if not pw1:
+        return "Password cannot be empty."
+    if pw1 != pw2:
+        return "Passwords do not match."
+    return ""
+
+
+class WelcomePage(QWizardPage):
+    def __init__(self, dry_run: bool, parent=None):
+        super().__init__(parent)
+        self.setTitle("Install Coustom OS")
+        self.setSubTitle("Copy this live system onto an internal or virtual disk.")
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+
+        mode = detect_boot_mode().upper()
+        info = QLabel(
+            f"This wizard partitions a chosen disk with GPT (BIOS boot + 512 MiB EFI + ext4 root), "
+            f"installs the desktop system, creates your user account, and configures GRUB.\n\n"
+            f"Detected firmware mode: {mode}\n"
+            f"Minimum disk size: 8 GiB"
+        )
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        warn = QLabel(
+            "Warning: All data on the disk you select will be permanently erased."
+            if not dry_run
+            else "Dry-run mode is active: validation will run without erasing any disk."
+        )
+        warn.setWordWrap(True)
+        warn.setStyleSheet(
+            f"color: {'#f38ba8' if not dry_run else '#a6e3a1'}; font-weight: bold; padding-top: 8px;"
+        )
+        layout.addWidget(warn)
+        layout.addStretch(1)
+
+
+class DiskPage(QWizardPage):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTitle("Select Target Disk")
+        self.setSubTitle("Choose the whole disk where Coustom OS will be installed.")
+        self._disks: list[dict] = []
+
+        layout = QVBoxLayout(self)
+        top = QHBoxLayout()
+        top.addStretch(1)
+        self.refresh_btn = QPushButton("Refresh Disks")
+        self.refresh_btn.clicked.connect(self.refresh)
+        top.addWidget(self.refresh_btn)
+        layout.addLayout(top)
+
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Device", "Model", "Size", "Bus", "Status"])
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        self.table.itemSelectionChanged.connect(self.completeChanged)
+        layout.addWidget(self.table, stretch=1)
+
+        self.note = QLabel("")
+        self.note.setStyleSheet("color: #f38ba8;")
+        layout.addWidget(self.note)
+
+        self.refresh()
+
+    def refresh(self):
+        self._disks = list_installable_disks()
+        self.table.setRowCount(len(self._disks))
+        for row, disk in enumerate(self._disks):
+            status = disk["blocked_reason"] or "Available"
+            vals = [disk["path"], disk["model"], disk["size_label"], disk["tran"] or "-", status]
+            for col, val in enumerate(vals):
+                item = QTableWidgetItem(val)
+                if disk["blocked_reason"]:
+                    item.setForeground(Qt.GlobalColor.gray)
+                self.table.setItem(row, col, item)
+        self.note.setText("" if self._disks else "No disks detected via lsblk.")
+        self.completeChanged.emit()
+
+    def selected_disk(self) -> dict | None:
+        row = self.table.currentRow()
+        if 0 <= row < len(self._disks):
+            return self._disks[row]
+        return None
+
+    def isComplete(self) -> bool:
+        disk = self.selected_disk()
+        if disk is None:
+            self.note.setText("Select a target disk to continue.")
+            return False
+        if disk["blocked_reason"]:
+            self.note.setText(f"Cannot install to {disk['path']}: {disk['blocked_reason']}.")
+            return False
+        self.note.setText("")
+        return True
+
+
+class AccountPage(QWizardPage):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTitle("User Account & Hostname")
+        self.setSubTitle("Create the login account for the installed system.")
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.fullname_edit = QLineEdit()
+        self.fullname_edit.setPlaceholderText("Optional display name")
+        form.addRow("Full name:", self.fullname_edit)
+
+        self.username_edit = QLineEdit()
+        self.username_edit.setPlaceholderText("e.g. alice")
+        self.username_edit.textChanged.connect(self.completeChanged)
+        form.addRow("Username:", self.username_edit)
+
+        self.pw1_edit = QLineEdit()
+        self.pw1_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pw1_edit.textChanged.connect(self.completeChanged)
+        form.addRow("Password:", self.pw1_edit)
+
+        self.pw2_edit = QLineEdit()
+        self.pw2_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pw2_edit.textChanged.connect(self.completeChanged)
+        form.addRow("Confirm password:", self.pw2_edit)
+
+        self.hostname_edit = QLineEdit("coustom-os")
+        self.hostname_edit.textChanged.connect(self.completeChanged)
+        form.addRow("Hostname:", self.hostname_edit)
+
+        self.timezone_combo = QComboBox()
+        self.timezone_combo.addItems(list_timezones())
+        idx = self.timezone_combo.findText("UTC")
+        if idx >= 0:
+            self.timezone_combo.setCurrentIndex(idx)
+        form.addRow("Timezone:", self.timezone_combo)
+
+        self.autologin_check = QCheckBox("Log in automatically on boot (tty1)")
+        form.addRow("", self.autologin_check)
+
+        layout.addLayout(form)
+        self.error_lbl = QLabel("")
+        self.error_lbl.setWordWrap(True)
+        self.error_lbl.setStyleSheet("color: #f38ba8;")
+        layout.addWidget(self.error_lbl)
+        layout.addStretch(1)
+
+    def isComplete(self) -> bool:
+        err = validate_account(
+            self.username_edit.text().strip(),
+            self.hostname_edit.text().strip(),
+            self.pw1_edit.text(),
+            self.pw2_edit.text(),
+        )
+        self.error_lbl.setText(err)
+        return not err
+
+
+class ConfirmPage(QWizardPage):
+    def __init__(self, disk_page: DiskPage, account_page: AccountPage, dry_run: bool, parent=None):
+        super().__init__(parent)
+        self.disk_page = disk_page
+        self.account_page = account_page
+        self.dry_run = dry_run
+        self.setTitle("Confirm Installation")
+        self.setSubTitle("Review the exact changes before starting.")
+        self.setCommitPage(True)
+        self.setButtonText(QWizard.WizardButton.CommitButton, "Validate (Dry Run)" if dry_run else "Erase & Install")
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        self.summary = QLabel("")
+        self.summary.setWordWrap(True)
+        self.summary.setStyleSheet(
+            f"background: {settings['taskbar_hover']}; padding: 10px; border-radius: 6px;"
+        )
+        layout.addWidget(self.summary)
+
+        self.confirm_prompt = QLabel("")
+        self.confirm_prompt.setWordWrap(True)
+        self.confirm_prompt.setStyleSheet("color: #f38ba8; font-weight: bold;")
+        layout.addWidget(self.confirm_prompt)
+
+        self.confirm_edit = QLineEdit()
+        self.confirm_edit.textChanged.connect(self.completeChanged)
+        layout.addWidget(self.confirm_edit)
+
+        self.sudo_label = QLabel("Live session sudo password (default on live ISO: coustom):")
+        self.sudo_edit = QLineEdit()
+        self.sudo_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.sudo_edit.textChanged.connect(self.completeChanged)
+        if os.geteuid() != 0 and not dry_run:
+            layout.addWidget(self.sudo_label)
+            layout.addWidget(self.sudo_edit)
+
+        layout.addStretch(1)
+
+    def initializePage(self):
+        disk = self.disk_page.selected_disk() or {}
+        path = disk.get("path", "")
+        self.confirm_edit.clear()
+        self.confirm_edit.setPlaceholderText(path)
+        self.summary.setText(
+            f"Target disk: {path} ({disk.get('model', '')}, {disk.get('size_label', '')})\n"
+            f"Boot mode: {detect_boot_mode().upper()}\n"
+            f"Partitions: GPT — 1 MiB BIOS boot, 512 MiB FAT32 EFI, remainder ext4 root\n"
+            f"User: {self.account_page.username_edit.text().strip()} "
+            f"(autologin: {'yes' if self.account_page.autologin_check.isChecked() else 'no'})\n"
+            f"Hostname: {self.account_page.hostname_edit.text().strip()}\n"
+            f"Timezone: {self.account_page.timezone_combo.currentText()}"
+        )
+        self.confirm_prompt.setText(
+            f"Type {path} below to confirm erasing all data on that disk:"
+            if not self.dry_run
+            else f"Type {path} below to run dry-run validation:"
+        )
+        self.completeChanged.emit()
+
+    def isComplete(self) -> bool:
+        disk = self.disk_page.selected_disk() or {}
+        path = disk.get("path", "")
+        if not path or self.confirm_edit.text().strip() != path:
+            return False
+        if os.geteuid() != 0 and not self.dry_run and not self.sudo_edit.text():
+            return False
+        return True
+
+
+class InstallPage(QWizardPage):
+    def __init__(
+        self,
+        disk_page: DiskPage,
+        account_page: AccountPage,
+        confirm_page: ConfirmPage,
+        dry_run: bool,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.disk_page = disk_page
+        self.account_page = account_page
+        self.confirm_page = confirm_page
+        self.dry_run = dry_run
+        self._proc: QProcess | None = None
+        self._pw_path: str | None = None
+        self._done = False
+        self._ok = False
+
+        self.setTitle("Installing Coustom OS")
+        self.setSubTitle("Please keep this window open until installation finishes.")
+
+        layout = QVBoxLayout(self)
+        self.status_lbl = QLabel("Starting…")
+        layout.addWidget(self.status_lbl)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        layout.addWidget(self.progress)
+
+        self.log_view = QTextEdit()
+        self.log_view.setReadOnly(True)
+        layout.addWidget(self.log_view, stretch=1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.reboot_btn = QPushButton("Reboot Now")
+        self.reboot_btn.hide()
+        self.reboot_btn.clicked.connect(self._reboot)
+        btn_row.addWidget(self.reboot_btn)
+        layout.addLayout(btn_row)
+
+    def initializePage(self):
+        self._done = False
+        self._ok = False
+        self.reboot_btn.hide()
+        self.log_view.clear()
+        self.progress.setValue(0)
+        self.completeChanged.emit()
+
+        backend = find_backend()
+        if backend is None:
+            self._finish(False, "Installer backend script (coustom-install) was not found.")
+            return
+
+        disk = self.disk_page.selected_disk() or {}
+        args = [
+            str(backend),
+            "--disk", disk.get("path", ""),
+            "--username", self.account_page.username_edit.text().strip(),
+            "--hostname", self.account_page.hostname_edit.text().strip(),
+            "--timezone", self.account_page.timezone_combo.currentText(),
+        ]
+        fullname = self.account_page.fullname_edit.text().strip()
+        if fullname:
+            args.extend(["--fullname", fullname])
+        if self.account_page.autologin_check.isChecked():
+            args.append("--autologin")
+
+        if self.dry_run:
+            args.append("--dry-run")
+        else:
+            fd, pw_path = tempfile.mkstemp(prefix="coustom-pw-")
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(self.account_page.pw1_edit.text())
+            self._pw_path = pw_path
+            args.extend([
+                "--password-file", pw_path,
+                "--remove-password-file",
+                "--confirm", _CONFIRM_TOKEN,
+            ])
+
+        self._proc = QProcess(self)
+        self._proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self._proc.readyReadStandardOutput.connect(self._on_output)
+        self._proc.finished.connect(self._on_finished)
+
+        if os.geteuid() != 0 and not self.dry_run:
+            self._proc.start("sudo", ["-S", "-p", "", *args])
+            if not self._proc.waitForStarted(3000):
+                self._cleanup_pw()
+                self._finish(False, "Could not launch sudo for installation.")
+                return
+            sudo_pw = self.confirm_page.sudo_edit.text().encode("utf-8") + b"\n"
+            self._proc.write(sudo_pw)
+            self._proc.closeWriteChannel()
+        else:
+            self._proc.start(args[0], args[1:])
+
+    def _on_output(self):
+        if self._proc is None:
+            return
+        chunk = bytes(self._proc.readAllStandardOutput()).decode("utf-8", errors="replace")
+        for line in chunk.splitlines():
+            if line.startswith("@@PROGRESS "):
+                parts = line.split(" ", 2)
+                if len(parts) >= 3 and parts[1].isdigit():
+                    self.progress.setValue(int(parts[1]))
+                    self.status_lbl.setText(parts[2])
+                    self.log_view.append(f"[{parts[1]}%] {parts[2]}")
+                    continue
+            self.log_view.append(line)
+
+    def _on_finished(self, exit_code: int, _exit_status):
+        self._cleanup_pw()
+        if exit_code == 0:
+            msg = "Dry-run validation passed." if self.dry_run else "Installation complete. Remove the ISO/USB and reboot."
+            self._finish(True, msg)
+            if not self.dry_run:
+                self.reboot_btn.show()
+        else:
+            self._finish(False, f"Installer exited with code {exit_code}. See log above or /var/log/coustom-install.log.")
+
+    def _cleanup_pw(self):
+        if self._pw_path and os.path.exists(self._pw_path):
+            try:
+                os.unlink(self._pw_path)
+            except OSError:
+                pass
+        self._pw_path = None
+
+    def _finish(self, ok: bool, msg: str):
+        self._done = True
+        self._ok = ok
+        self.status_lbl.setText(msg)
+        self.status_lbl.setStyleSheet(f"color: {'#a6e3a1' if ok else '#f38ba8'}; font-weight: bold;")
+        if ok:
+            self.progress.setValue(100)
+        self.completeChanged.emit()
+
+    def _reboot(self):
+        try:
+            subprocess.Popen(["systemctl", "reboot"], start_new_session=True)
+        except OSError as exc:
+            QMessageBox.warning(self, "Reboot", f"Could not reboot automatically: {exc}")
+
+    def isComplete(self) -> bool:
+        return self._done
+
+
+class InstallerWizard(QWizard):
+    def __init__(self, dry_run: bool = False, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Coustom OS Installer" + (" (Dry Run)" if dry_run else ""))
+        self.resize(680, 500)
+        self.setWizardStyle(QWizard.WizardStyle.ModernStyle)
+        self._apply_theme()
+
+        welcome = WelcomePage(dry_run)
+        disk_page = DiskPage()
+        account_page = AccountPage()
+        confirm_page = ConfirmPage(disk_page, account_page, dry_run)
+        install_page = InstallPage(disk_page, account_page, confirm_page, dry_run)
+
+        self.addPage(welcome)
+        self.addPage(disk_page)
+        self.addPage(account_page)
+        self.addPage(confirm_page)
+        self.addPage(install_page)
+
+    def _apply_theme(self):
+        self.setStyleSheet(f"""
+            QWizard, QWizardPage {{
+                background: {settings['taskbar_bg']};
+                color: {settings['taskbar_fg']};
+                font-size: {settings['font_size']}px;
+            }}
+            QLabel {{
+                color: {settings['taskbar_fg']};
+            }}
+            QLineEdit, QComboBox, QTableWidget, QTextEdit {{
+                background: {settings['taskbar_hover']};
+                color: {settings['taskbar_fg']};
+                border: 1px solid {settings['taskbar_active']};
+                border-radius: {settings['border_radius']}px;
+                padding: 4px 6px;
+            }}
+            QHeaderView::section {{
+                background: {settings['taskbar_active']};
+                color: {settings['taskbar_fg']};
+                border: none;
+                padding: 4px;
+            }}
+            QPushButton {{
+                background: {settings['taskbar_hover']};
+                color: {settings['taskbar_fg']};
+                border: 1px solid {settings['taskbar_active']};
+                border-radius: {settings['border_radius']}px;
+                padding: 6px 14px;
+            }}
+            QPushButton:hover {{
+                background: {settings['taskbar_active']};
+            }}
+        """)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Coustom OS Live-to-Disk Installer")
+    parser.add_argument("--dry-run", action="store_true", help="Validate without erasing any disk")
+    args, qt_args = parser.parse_known_args()
+    app = QApplication([sys.argv[0], *qt_args])
+    app.setApplicationName("Coustom OS Installer")
+    wizard = InstallerWizard(dry_run=args.dry_run)
+    wizard.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

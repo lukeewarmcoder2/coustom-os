@@ -83,7 +83,7 @@ CHROOT_EOF
 chmod +x "${ROOTFS_DIR}${INNER_SCRIPT}"
 
 log INFO "Entering chroot to install kernel, init, display stack, and Python DE deps..."
-read -ra PACKAGES <<<"${BASE_PACKAGES} ${FIRMWARE_PACKAGES} ${DISPLAY_PACKAGES} ${PYTHON_PACKAGES} ${APP_PACKAGES}"
+read -ra PACKAGES <<<"${BASE_PACKAGES} ${FIRMWARE_PACKAGES} ${DISPLAY_PACKAGES} ${PYTHON_PACKAGES} ${APP_PACKAGES} ${INSTALLER_PACKAGES}"
 if [[ $WITH_BLOOD == 1 ]]; then
     read -ra EXTRA <<<"${BLOOD_PACKAGES}"
     PACKAGES+=("${EXTRA[@]}")
@@ -133,6 +133,13 @@ BASH_PROFILE_EOF
 
     # Fix ownership for everything we just created in the user's home
     chroot "${ROOTFS_DIR}" chown -R coustom:coustom /home/coustom
+
+    # Install the Phase 4.4 live-to-disk installer backend.
+    INSTALLER_BIN_SRC="${SCRIPT_DIR}/../tools/installer/coustom-install.sh"
+    if [[ -f "${INSTALLER_BIN_SRC}" ]]; then
+        install -d -m 0755 "${ROOTFS_DIR}/usr/local/sbin"
+        install -m 0755 "${INSTALLER_BIN_SRC}" "${ROOTFS_DIR}/usr/local/sbin/coustom-install"
+    fi
 
     log INFO "DE installation complete."
 else

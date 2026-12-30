@@ -33,6 +33,7 @@ export FIRMWARE_PACKAGES="firmware-linux-free firmware-linux-nonfree firmware-mi
 export DISPLAY_PACKAGES="xserver-xorg xinit x11-xserver-utils libgl1-mesa-dri openbox alsa-utils fonts-dejavu-core xdg-utils"
 export PYTHON_PACKAGES="python3 python3-pyqt6 python3-xlib"
 export APP_PACKAGES="lxterminal mousepad falkon libnotify-bin"
+export INSTALLER_PACKAGES="parted dosfstools squashfs-tools grub-pc-bin grub-efi-amd64-bin grub2-common efibootmgr"
 
 # --- Blood toolchain (WITH_BLOOD=0 to leave it out) ---
 # Pre-alpha upstream: the version and archive hash are pinned on purpose.

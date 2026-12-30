@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Install Coustom OS
+GenericName=OS Installer
+Comment=Install Coustom OS from the live session to a disk
+Exec=python3 /opt/coustom-os/de/installer.py
+Icon=drive-harddisk
+Terminal=false
+Categories=System;Settings;
+Keywords=install;disk;setup;partition;
+StartupNotify=true

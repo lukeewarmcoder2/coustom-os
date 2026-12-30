@@ -12,8 +12,9 @@ Base decisions live in `coustom-os-knowledge.txt` (project file) — this repo i
   (reads `/usr/share/applications/*.desktop`), file manager, settings panel.
 - **Phase 3 — Optimization.** RAM profiling against the <500MB idle target;
   Nuitka/PyInstaller compilation of the DE if Python startup bottlenecks boot.
-- **Phase 4 — Hardware validation.** Legacy BIOS + UEFI boot testing across
-  a spread of low-spec and modern machines.
+- **Phase 4 — Desktop polish & installer.** `de/desktop.py`, `de/lockscreen.py`,
+  vector icons (`de/icons.py`), and the live-to-disk installer (`de/installer.py`
+  + `tools/installer/coustom-install.sh`).
 
 ## Usage (Phase 1)
 
