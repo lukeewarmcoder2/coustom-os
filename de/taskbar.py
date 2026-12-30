@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import settings
+from icons import make_start_icon
 from tray import (
     CalendarPopup, NetworkPopup, NetworkStatus, StatusWorker,
     VolumePopup, VolumeStatus,
@@ -383,8 +384,10 @@ class Taskbar(QWidget):
         layout.setSpacing(4)
 
         # Start button
-        self.start_btn = QPushButton("⊞ Start")
-        self.start_btn.setFixedSize(80, settings["taskbar_height"] - 6)
+        self.start_btn = QPushButton(" Start")
+        self.start_btn.setIcon(make_start_icon("#11111b", 14))
+        self.start_btn.setIconSize(QSize(14, 14))
+        self.start_btn.setFixedSize(84, settings["taskbar_height"] - 6)
         self.start_btn.setStyleSheet(f"""
             QPushButton {{
                 background: {settings['taskbar_accent']};

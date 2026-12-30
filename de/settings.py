@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import settings, SETTINGS_FILE
+from icons import make_status_dot_icon
 
 
 # ===========================================================================
@@ -240,11 +241,13 @@ class NetworkTab(QWidget):
                 text=True, stderr=subprocess.DEVNULL,
             )
             for line in output.strip().splitlines():
-                parts = line.split(":")
+                parts = self._split_nmcli_terse(line)
                 if len(parts) >= 4:
-                    name, ctype, device, state = parts[0], parts[1], parts[2], parts[3]
-                    icon = "🟢" if device else "⚪"
-                    self.conn_list.addItem(f"{icon}  {name}  ({ctype})  [{device or 'disconnected'}]")
+                    name, ctype, device = parts[0], parts[1], parts[2]
+                    item = QListWidgetItem(f"{name}  ({ctype})  [{device or 'disconnected'}]")
+                    item.setIcon(make_status_dot_icon(active=bool(device)))
+                    item.setData(Qt.ItemDataRole.UserRole, name)
+                    self.conn_list.addItem(item)
                 else:
                     self.conn_list.addItem(line)
         except FileNotFoundError:
@@ -252,16 +255,33 @@ class NetworkTab(QWidget):
         except Exception as e:
             self.conn_list.addItem(f"Error: {e}")
 
+    @staticmethod
+    def _split_nmcli_terse(line: str) -> list[str]:
+        fields: list[str] = []
+        buf: list[str] = []
+        escaped = False
+        for ch in line:
+            if escaped:
+                buf.append(ch)
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == ":":
+                fields.append("".join(buf))
+                buf = []
+            else:
+                buf.append(ch)
+        if escaped:
+            buf.append("\\")
+        fields.append("".join(buf))
+        return fields
+
     def _selected_name(self) -> str:
         item = self.conn_list.currentItem()
         if not item:
             return ""
-        text = item.text()
-        # Extract name between icon and (type)
-        try:
-            return text.split("  ")[1].strip()
-        except (IndexError, ValueError):
-            return ""
+        data = item.data(Qt.ItemDataRole.UserRole)
+        return str(data) if data else ""
 
     def _connect(self):
         name = self._selected_name()

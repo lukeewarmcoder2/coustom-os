@@ -27,7 +27,7 @@ export FAST_BUILD="${FAST_BUILD:-0}"
 
 # --- Package sets (single source of truth for stage 2) ---
 # --no-install-recommends is used, so runtime needs must be listed explicitly.
-export BASE_PACKAGES="linux-image-${ARCH} live-boot procps systemd-sysv libpam-systemd dbus-user-session udev sudo network-manager wpasupplicant"
+export BASE_PACKAGES="linux-image-${ARCH} live-boot procps systemd-sysv libpam-systemd dbus-user-session udev sudo network-manager wpasupplicant ca-certificates"
 # From Debian's non-free-firmware component; covers common Wi-Fi/GPU hardware.
 export FIRMWARE_PACKAGES="firmware-linux-free firmware-linux-nonfree firmware-misc-nonfree firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics"
 export DISPLAY_PACKAGES="xserver-xorg xinit x11-xserver-utils libgl1-mesa-dri openbox alsa-utils fonts-dejavu-core xdg-utils"
@@ -36,7 +36,7 @@ export APP_PACKAGES="lxterminal mousepad falkon libnotify-bin"
 
 # --- Blood toolchain (WITH_BLOOD=0 to leave it out) ---
 # Pre-alpha upstream: the version and archive hash are pinned on purpose.
-# The toolchain needs x86-64-v3 (Haswell/Zen); coustom-info is built generic.
+# The toolchain needs x86-64-v3 (Haswell/Zen); coustom-info and coustom-apps are built generic.
 export WITH_BLOOD="${WITH_BLOOD:-1}"
 export BLOOD_VERSION="0.0.26"
 export BLOOD_SHA256="48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6"

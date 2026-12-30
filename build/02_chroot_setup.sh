@@ -58,6 +58,11 @@ apt-get update
 # Word splitting of $* is intended: each argument is a package name.
 apt-get install -y --no-install-recommends "$@"
 
+# Silence pam_env missing-file notice without pulling the full locales package.
+if [[ ! -f /etc/default/locale ]]; then
+    echo "LANG=C.UTF-8" > /etc/default/locale
+fi
+
 # Placeholder credentials: MUST be replaced before any real image ships.
 groupadd -f netdev
 id coustom >/dev/null 2>&1 || useradd -m -s /bin/bash coustom

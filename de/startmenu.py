@@ -5,18 +5,26 @@ Popup panel anchored above the Start button.  Shows an app list parsed from
 .desktop files, a search bar for real-time filtering, and power/session buttons.
 """
 
+from pathlib import Path
 import subprocess
+import sys
 
-from PyQt6.QtCore import Qt, QTimer, QProcess
-from PyQt6.QtGui import QFont, QColor, QIcon, QGuiApplication
+from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea,
-    QPushButton, QLabel, QSizePolicy, QFrame, QApplication,
+    QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from config import settings
 from desktop_entry import scan_desktop_files, DesktopEntry
+from icons import (
+    make_lock_icon, make_logout_icon, make_power_icon,
+    make_restart_icon, make_search_icon, make_sleep_icon,
+)
 from taskbar import EWMHHelper, HAS_XLIB
+
+_LOCK_SCRIPT = Path(__file__).resolve().parent / "lockscreen.py"
 
 _SKIP_WM_STATES = (
     "_NET_WM_STATE_SKIP_TASKBAR",
@@ -67,9 +75,10 @@ class AppButton(QPushButton):
 class StartMenu(QWidget):
     """The start menu popup panel."""
 
-    def __init__(self, parent=None, ewmh=None):
+    def __init__(self, parent=None, ewmh=None, lock_callback=None):
         super().__init__(parent)
         self._ewmh = ewmh if ewmh is not None else (EWMHHelper() if HAS_XLIB else None)
+        self._lock_callback = lock_callback
         self._entries = []
         self._app_buttons: list[AppButton] = []
         self._setup_window()
@@ -106,7 +115,11 @@ class StartMenu(QWidget):
 
         # Search bar
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍  Search apps…")
+        self.search_input.setPlaceholderText("Search apps…")
+        self.search_input.addAction(
+            make_search_icon(settings["startmenu_fg"], 14),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
         self.search_input.setFixedHeight(34)
         self.search_input.setStyleSheet(f"""
             QLineEdit {{
@@ -154,29 +167,33 @@ class StartMenu(QWidget):
         power_row = QHBoxLayout()
         power_row.setSpacing(6)
 
-        for label, tooltip, cmd in [
-            ("⏻", "Shut down", "systemctl poweroff"),
-            ("⟳", "Restart", "systemctl reboot"),
-            ("⎋", "Log out", "__logout__"),
-        ]:
-            btn = QPushButton(label)
+        power_actions = [
+            (make_lock_icon(settings["startmenu_fg"], 16), "Lock screen", ("__lock__",), False),
+            (make_sleep_icon(settings["startmenu_fg"], 16), "Sleep", ("systemctl", "suspend"), False),
+            (make_logout_icon(settings["startmenu_fg"], 16), "Log out", ("__logout__",), False),
+            (make_restart_icon(settings["startmenu_fg"], 16), "Restart", ("systemctl", "reboot"), True),
+            (make_power_icon(settings["startmenu_fg"], 16), "Shut down", ("systemctl", "poweroff"), True),
+        ]
+        for icon, tooltip, cmd, is_danger in power_actions:
+            hover_bg = "#f38ba8" if is_danger else settings["startmenu_accent"]
+            btn = QPushButton()
+            btn.setIcon(icon)
+            btn.setIconSize(QSize(16, 16))
             btn.setToolTip(tooltip)
-            btn.setFixedSize(42, 34)
+            btn.setAccessibleName(tooltip)
+            btn.setFixedSize(40, 34)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(f"""
                 QPushButton {{
                     background: {settings['startmenu_hover']};
-                    color: {settings['startmenu_fg']};
                     border: none;
                     border-radius: {settings['border_radius']}px;
-                    font-size: 16px;
                 }}
                 QPushButton:hover {{
-                    background: #f38ba8;
-                    color: #11111b;
+                    background: {hover_bg};
                 }}
             """)
-            btn.clicked.connect(lambda checked, c=cmd: self._power_action(c))
+            btn.clicked.connect(lambda _checked=False, c=cmd, t=tooltip: self._power_action(c, t))
             power_row.addWidget(btn)
 
         power_row.addStretch()
@@ -236,12 +253,48 @@ class StartMenu(QWidget):
 
     # -- power actions ------------------------------------------------------
 
-    def _power_action(self, cmd: str):
+    def _confirm_action(self, label: str, message: str) -> bool:
+        reply = QMessageBox.question(
+            None,
+            label,
+            message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return reply == QMessageBox.StandardButton.Yes
+
+    def _power_action(self, cmd: tuple[str, ...], label: str = "Power"):
         self.hide()
-        if cmd == "__logout__":
-            QApplication.instance().quit()
-        else:
-            subprocess.Popen(cmd.split(), start_new_session=True)
+        if cmd == ("__lock__",):
+            if self._lock_callback is not None:
+                self._lock_callback()
+            elif _LOCK_SCRIPT.is_file():
+                subprocess.Popen(
+                    [sys.executable, str(_LOCK_SCRIPT)],
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            return
+
+        if cmd == ("__logout__",):
+            if self._confirm_action("Log out", "Close all applications and log out?"):
+                QApplication.instance().quit()
+            return
+
+        if cmd in (("systemctl", "poweroff"), ("systemctl", "reboot")):
+            if not self._confirm_action(label, f"{label} this computer now?"):
+                return
+
+        try:
+            subprocess.Popen(
+                list(cmd),
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            QMessageBox.warning(None, label, f"Failed to run {' '.join(cmd)}: {exc}")
 
     # -- EWMH hints ---------------------------------------------------------
 

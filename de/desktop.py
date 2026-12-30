@@ -65,11 +65,13 @@ class DesktopWindow(QWidget):
         self,
         ewmh=None,
         on_desktop_click=None,
+        on_lock=None,
         parent=None,
     ):
         super().__init__(parent)
         self._ewmh = ewmh
         self._on_desktop_click = on_desktop_click
+        self._on_lock = on_lock
         self._screen_conn_target = None
 
         self._raw_wallpaper_path = ""
@@ -401,6 +403,11 @@ class DesktopWindow(QWidget):
         act_settings.triggered.connect(
             lambda: _spawn([sys.executable, str(_DE_DIR / "settings.py")])
         )
+
+        if self._on_lock is not None:
+            menu.addSeparator()
+            act_lock = menu.addAction("Lock Screen")
+            act_lock.triggered.connect(self._on_lock)
 
         menu.exec(global_pos)
         self._keep_behind()

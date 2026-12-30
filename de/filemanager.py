@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import settings
+from icons import make_arrow_icon, make_home_icon
 
 
 class FileManager(QMainWindow):
@@ -131,26 +132,34 @@ class FileManager(QMainWindow):
         toolbar.setMovable(False)
         toolbar.setIconSize(self.iconSize())
 
-        self.btn_back = QPushButton("◀")
+        self.btn_back = QPushButton()
+        self.btn_back.setIcon(make_arrow_icon("left", settings["taskbar_fg"], 14))
         self.btn_back.setToolTip("Back")
+        self.btn_back.setAccessibleName("Back")
         self.btn_back.setFixedSize(32, 28)
         self.btn_back.clicked.connect(self._go_back)
         toolbar.addWidget(self.btn_back)
 
-        self.btn_forward = QPushButton("▶")
+        self.btn_forward = QPushButton()
+        self.btn_forward.setIcon(make_arrow_icon("right", settings["taskbar_fg"], 14))
         self.btn_forward.setToolTip("Forward")
+        self.btn_forward.setAccessibleName("Forward")
         self.btn_forward.setFixedSize(32, 28)
         self.btn_forward.clicked.connect(self._go_forward)
         toolbar.addWidget(self.btn_forward)
 
-        self.btn_up = QPushButton("▲")
+        self.btn_up = QPushButton()
+        self.btn_up.setIcon(make_arrow_icon("up", settings["taskbar_fg"], 14))
         self.btn_up.setToolTip("Parent directory")
+        self.btn_up.setAccessibleName("Parent directory")
         self.btn_up.setFixedSize(32, 28)
         self.btn_up.clicked.connect(self._go_up)
         toolbar.addWidget(self.btn_up)
 
-        self.btn_home = QPushButton("⌂")
+        self.btn_home = QPushButton()
+        self.btn_home.setIcon(make_home_icon(settings["taskbar_fg"], 14))
         self.btn_home.setToolTip("Home")
+        self.btn_home.setAccessibleName("Home")
         self.btn_home.setFixedSize(32, 28)
         self.btn_home.clicked.connect(self._go_home)
         toolbar.addWidget(self.btn_home)

@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import QApplication
 
 from config import settings
 from desktop import DesktopWindow
+from lockscreen import LockScreen
 from taskbar import Taskbar
 from startmenu import StartMenu
 from notifications import NotificationDaemon
@@ -42,9 +43,12 @@ class Session:
         self.taskbar: Taskbar | None = None
         self.start_menu: StartMenu | None = None
         self.notifications: NotificationDaemon | None = None
+        self.lock_screen: LockScreen | None = None
 
     def start(self):
         """Create and show all DE components."""
+        self.lock_screen = LockScreen()
+
         # Taskbar, desktop, start menu, and notifications share one X11/EWMH connection.
         self.taskbar = Taskbar(
             start_menu_toggle_callback=self._toggle_start_menu,
@@ -53,10 +57,14 @@ class Session:
         self.desktop = DesktopWindow(
             ewmh=self.taskbar._ewmh,
             on_desktop_click=self.taskbar.close_all_popups,
+            on_lock=self.lock,
         )
         self.desktop.show()
 
-        self.start_menu = StartMenu(ewmh=self.taskbar._ewmh)
+        self.start_menu = StartMenu(
+            ewmh=self.taskbar._ewmh,
+            lock_callback=self.lock,
+        )
         self.notifications = NotificationDaemon(
             ewmh=self.taskbar._ewmh,
             taskbar_height_fn=lambda: self.taskbar.height() if self.taskbar else settings["taskbar_height"],
@@ -65,6 +73,13 @@ class Session:
         self.app.aboutToQuit.connect(self.notifications.stop)
         self.taskbar.show()
         self.desktop.lower()
+
+    def lock(self):
+        """Close open shell popups and engage the session lock screen."""
+        if self.taskbar is not None:
+            self.taskbar.close_all_popups()
+        if self.lock_screen is not None:
+            self.lock_screen.lock()
 
     def _close_start_menu(self):
         """Hide the start menu if it is currently visible."""
