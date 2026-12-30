@@ -1,0 +1,165 @@
+/// `coustom-files-list`: fast directory listing, kind tagging, and filtering as JSON.
+namespace files
+
+priv const USAGE: str = "usage: coustom-files-list [--filter Q] [DIR]\n"
+
+@derive(std.Json)
+pub struct FileRow {
+    pub name: str,
+    pub path: str,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_s: i64,
+    pub kind: str,
+    pub readable: bool,
+    pub writable: bool,
+    pub executable: bool,
+}
+
+priv fn ascii_lower(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65 && b <= 90 { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => text.clone(),
+    }
+}
+
+priv fn extension(name: str) -> str {
+    let dot: u64 = 0
+    let found = false
+    for i in 0..name.len() {
+        if name.byte(i) == 46 {
+            dot = i
+            found = true
+        }
+    }
+    if !found || dot == 0 || dot + 1 >= name.len() {
+        return ""
+    }
+    let buf = std.bytes.Bytes.with_capacity(name.len() - dot - 1)
+    for i in (dot + 1)..name.len() {
+        buf.push_byte(name.byte(i))
+    }
+    let raw = buf.to_str() catch {
+        std.Malformed { .. } => return "",
+    }
+    ascii_lower(raw)
+}
+
+pub fn classify_kind(name: str, is_dir: bool) -> str {
+    if is_dir { return "Folder" }
+    let ext = extension(name)
+    if ext == "bl" { return "Blood source" }
+    if ext == "cpp" || ext == "hpp" || ext == "cc" || ext == "c" || ext == "h" { return "C/C++ source" }
+    if ext == "py" { return "Python script" }
+    if ext == "sh" || ext == "bash" { return "Shell script" }
+    if ext == "md" { return "Markdown" }
+    if ext == "txt" || ext == "log" { return "Plain text" }
+    if ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg" { return "Image" }
+    if ext == "iso" || ext == "zip" || ext == "tar" || ext == "gz" || ext == "xz" || ext == "zst" { return "Archive" }
+    if ext == "json" || ext == "yaml" || ext == "yml" || ext == "ini" || ext == "conf" || ext == "xml" { return "Config" }
+    "File"
+}
+
+priv fn comes_before(a: FileRow, b: FileRow) -> bool {
+    if a.is_dir != b.is_dir {
+        return a.is_dir
+    }
+    ascii_lower(a.name) < ascii_lower(b.name)
+}
+
+priv fn insert_sorted(mut list: Vec<FileRow>, item: FileRow) {
+    let out: Vec<FileRow> = []
+    let placed = false
+    for i in 0..list.len() {
+        let cur = list.get_cloned(i)
+        if cur is .Some(c) {
+            if !placed && comes_before(item, c) {
+                out.push(item.clone())
+                placed = true
+            }
+            out.push(c)
+        }
+    }
+    if !placed {
+        out.push(item.clone())
+    }
+    list = out
+}
+
+pub fn list_dir(dir: str, filter: str) -> Result<Vec<FileRow>, str> needs { std.sys.Fs } {
+    let q = ascii_lower(filter.trim())
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { kind, .. } => return .Err(kind.message()),
+    }
+    let out: Vec<FileRow> = []
+    for i in 0..entries.len() {
+        let item = entries.get_cloned(i)
+        if item is .Some(de) {
+            if de.name == "." || de.name == ".." { continue }
+            if !q.is_empty() && !ascii_lower(de.name).contains(q) { continue }
+            let full = std.path.join(dir, de.name)
+            let is_dir = de.kind is .Dir
+            let size: u64 = 0
+            let mod_s: i64 = 0
+            let mode: u16 = 0
+            try {
+                let st = std.sys.Fs.stat(full)?
+                is_dir = st.kind is .Dir
+                size = st.len
+                mod_s = st.modified.ns / 1_000_000_000
+                mode = st.mode
+            } catch {
+                std.sys.IoError { .. } => {
+                    size = 0
+                },
+            }
+            insert_sorted(mut out, FileRow {
+                name: de.name.clone(),
+                path: full,
+                is_dir: is_dir,
+                size: size,
+                modified_s: mod_s,
+                kind: classify_kind(de.name, is_dir),
+                readable: (mode & 0o444) != 0,
+                writable: (mode & 0o222) != 0,
+                executable: (mode & 0o111) != 0,
+            })
+        }
+    }
+    .Ok(out)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let filter = ""
+    let dir = "."
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args.get_cloned(i) ?? ""
+        if a == "--filter" && i + 1 < args.len() {
+            filter = args.get_cloned(i + 1) ?? ""
+            i += 2
+        } else if a == "--json" {
+            i += 1
+        } else {
+            dir = a
+            i += 1
+        }
+    }
+    match list_dir(dir, filter) {
+        .Ok(rows) => try {
+            std.sys.Stdio.write_out("${std.json.encode(rows)}\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        },
+        .Err(msg) => {
+            std.sys.Stdio.eprintln(msg)
+            1
+        },
+    }
+}

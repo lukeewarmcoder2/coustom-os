@@ -1,0 +1,36 @@
+namespace files
+
+test "sorts directories first and classifies kinds" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/demo/zeta")?
+        std.sys.Fs.make_dir_all("/demo/alpha")?
+        std.sys.write_text("/demo/notes.md", "hi")?
+        std.sys.write_text("/demo/main.bl", "fn main() {}")?
+
+        let rows = list_dir("/demo", "")
+        if rows is .Ok(list) {
+            assert list.len() == 4
+            let r0 = list.get_cloned(0)
+            let r2 = list.get_cloned(2)
+            let r3 = list.get_cloned(3)
+            if r0 is .Some(a) { assert a.is_dir && a.name == "alpha" && a.kind == "Folder" } else { assert false }
+            if r2 is .Some(m) { assert !m.is_dir && m.name == "main.bl" && m.kind == "Blood source" } else { assert false }
+            if r3 is .Some(n) { assert !n.is_dir && n.name == "notes.md" && n.kind == "Markdown" } else { assert false }
+        } else {
+            assert false
+        }
+    }
+}
+
+test "filters case-insensitively" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/f")?
+        std.sys.write_text("/f/README.md", "x")?
+        std.sys.write_text("/f/app.cpp", "y")?
+        if list_dir("/f", "readme") is .Ok(list) {
+            assert list.len() == 1
+        } else {
+            assert false
+        }
+    }
+}

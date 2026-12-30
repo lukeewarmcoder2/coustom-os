@@ -60,7 +60,7 @@ public:
         auto* sub = new QLabel("Version 0.1.0  ·  Midnight Aurora Edition");
         sub->setObjectName("Muted");
         hv->addWidget(sub);
-        auto* pill = new QLabel("●  Blood 0.0.26  ·  5 native helpers ready");
+        auto* pill = new QLabel("●  Blood 0.0.26  ·  9 native helpers ready");
         pill->setStyleSheet("color: #73daca; font-size: 11px; font-weight: 600; background: rgba(115,218,202,26);"
                             "border: 1px solid rgba(115,218,202,75); border-radius: 10px; padding: 3px 10px;");
         pill->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);

@@ -1,0 +1,5 @@
+Package {
+    name: "files"
+    version: "0.1.0"
+    entry: "files.main"
+}

@@ -5,15 +5,20 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QProcess>
 #include <QPushButton>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
@@ -346,15 +351,51 @@ public:
 
 private:
     void sample() {
-        const CpuSample cur = readCpuSample();
+        CpuSample cur{};
+        MemSample mem{};
+        QString load;
+        QString up;
+        QVector<ProcRow> list;
+        bool usedBlood = false;
+
+        const QString bloodBin = QStringLiteral("/usr/local/bin/coustom-monitor-data");
+        if (QFileInfo::exists(bloodBin)) {
+            QProcess proc;
+            proc.start(bloodBin, {"--json", "--limit", "60"});
+            if (proc.waitForFinished(2500) && proc.exitCode() == 0) {
+                const QJsonObject obj = QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+                if (obj.contains("mem_total_mib")) {
+                    usedBlood = true;
+                    cur.total = static_cast<quint64>(obj["cpu_total"].toDouble());
+                    cur.idle = static_cast<quint64>(obj["cpu_idle"].toDouble());
+                    mem.totalMib = obj["mem_total_mib"].toInt();
+                    mem.usedMib = obj["mem_used_mib"].toInt();
+                    mem.pct = obj["mem_pct"].toDouble();
+                    load = obj["load_1m"].toString() + "  " + obj["load_5m"].toString() + "  " + obj["load_15m"].toString();
+                    const quint64 secs = static_cast<quint64>(obj["uptime_s"].toDouble());
+                    const quint64 h = secs / 3600, m = (secs % 3600) / 60;
+                    up = h > 0 ? QStringLiteral("%1h %2m").arg(h).arg(m) : QStringLiteral("%1m %2s").arg(m).arg(secs % 60);
+                    for (const auto& v : obj["procs"].toArray()) {
+                        const QJsonObject o = v.toObject();
+                        list.push_back({o["pid"].toInt(), o["name"].toString(), o["state"].toString(),
+                                        o["mem_mib"].toDouble(), static_cast<quint64>(o["ticks"].toDouble()), 0.0});
+                    }
+                }
+            }
+        }
+        if (!usedBlood) {
+            cur = readCpuSample();
+            mem = readMemSample();
+            load = readLoadStr();
+            up = readUptimeStr();
+            list = readProcesses();
+        }
+
         const quint64 dTotal = cur.total > m_prevCpu.total ? cur.total - m_prevCpu.total : 0;
         const quint64 dIdle = cur.idle > m_prevCpu.idle ? cur.idle - m_prevCpu.idle : 0;
         const double cpuPct = dTotal ? 100.0 * (dTotal - dIdle) / dTotal : 0.0;
         m_prevCpu = cur;
 
-        const MemSample mem = readMemSample();
-        const QString load = readLoadStr();
-        const QString up = readUptimeStr();
         const double load1 = load.section(' ', 0, 0).toDouble();
         const int cpus = qMax(1, static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN)));
         const double loadPct = qMin(100.0, 100.0 * load1 / cpus);
@@ -367,7 +408,6 @@ private:
                          QStringLiteral("%1").arg(load1, 0, 'f', 2), QStringLiteral("Up %1").arg(up));
         m_metaLbl->setText(QStringLiteral("Load %1  ·  Uptime %2").arg(load, up));
 
-        QVector<ProcRow> list = readProcesses();
         for (auto& row : list) {
             const quint64 prev = m_prevProcTicks.value(row.pid, row.ticks);
             if (dTotal && row.ticks >= prev) row.cpuPct = 100.0 * (row.ticks - prev) / dTotal * cpus;

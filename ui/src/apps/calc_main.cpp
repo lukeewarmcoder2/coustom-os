@@ -4,12 +4,16 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QVBoxLayout>
@@ -336,9 +340,35 @@ private:
     void evaluate() {
         const QString expr = m_input->text().trimmed();
         if (expr.isEmpty()) return;
-        try {
-            ExprParser parser(expr);
-            const QString res = QString::number(parser.parse(), 'g', 12);
+        QString res;
+        QString errMsg;
+        bool handled = false;
+        const QString bloodBin = QStringLiteral("/usr/local/bin/coustom-calc-eval");
+        if (QFileInfo::exists(bloodBin)) {
+            QProcess proc;
+            proc.start(bloodBin, {"--json", expr});
+            if (proc.waitForFinished(2000)) {
+                const QJsonObject obj = QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+                if (obj.contains("ok")) {
+                    handled = true;
+                    if (obj["ok"].toBool()) res = QString::number(obj["value"].toDouble(), 'g', 12);
+                    else errMsg = obj["error"].toString("Error");
+                }
+            }
+        }
+        if (!handled) {
+            try {
+                ExprParser parser(expr);
+                res = QString::number(parser.parse(), 'g', 12);
+            } catch (const std::exception& ex) {
+                errMsg = QString::fromLatin1(ex.what());
+            }
+        }
+        if (!errMsg.isEmpty()) {
+            m_preview->setText(errMsg);
+            return;
+        }
+        {
             m_preview->setText(expr + " =");
             m_emptyHist->hide();
             auto* entry = new QPushButton();
@@ -363,8 +393,6 @@ private:
             connect(entry, &QPushButton::clicked, this, [this, expr]() { m_input->setText(expr); m_input->setFocus(); });
             m_histLay->insertWidget(0, entry);
             m_input->setText(res);
-        } catch (const std::exception& ex) {
-            m_preview->setText(QString::fromLatin1(ex.what()));
         }
     }
 

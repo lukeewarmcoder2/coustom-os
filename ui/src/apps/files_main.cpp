@@ -11,6 +11,9 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -380,32 +383,75 @@ private:
     }
 
     void refresh() {
-        QDir dir(m_current);
-        const QString filt = m_filter->text().trimmed().toLower();
-        QFileInfoList entries = dir.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
-                                                  QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+        const QString filt = m_filter->text().trimmed();
         m_entries.clear();
-        for (const auto& info : entries) {
-            if (!filt.isEmpty() && !info.fileName().toLower().contains(filt)) continue;
-            m_entries.push_back(info);
+        m_table->setRowCount(0);
+
+        bool usedBlood = false;
+        const QString bloodBin = QStringLiteral("/usr/local/bin/coustom-files-list");
+        if (QFileInfo::exists(bloodBin)) {
+            QStringList args;
+            if (!filt.isEmpty()) args << "--filter" << filt;
+            args << m_current;
+            QProcess proc;
+            proc.start(bloodBin, args);
+            if (proc.waitForFinished(2500) && proc.exitCode() == 0) {
+                const QJsonDocument doc = QJsonDocument::fromJson(proc.readAllStandardOutput());
+                if (doc.isArray()) {
+                    usedBlood = true;
+                    const QJsonArray arr = doc.array();
+                    m_table->setRowCount(static_cast<int>(arr.size()));
+                    for (int i = 0; i < arr.size(); ++i) {
+                        const QJsonObject o = arr[i].toObject();
+                        const QString path = o["path"].toString();
+                        const QFileInfo info(path);
+                        m_entries.push_back(info);
+                        const bool isDir = o["is_dir"].toBool();
+                        const qint64 sz = static_cast<qint64>(o["size"].toDouble());
+                        const qint64 modS = static_cast<qint64>(o["modified_s"].toDouble());
+                        auto* nameItem = new QTableWidgetItem(" " + o["name"].toString());
+                        nameItem->setIcon(fileIconFor(info));
+                        auto* sizeItem = new QTableWidgetItem(isDir ? "—" : formatBytes(sz));
+                        sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                        auto* modItem = new QTableWidgetItem(QDateTime::fromSecsSinceEpoch(modS).toString("MMM d, yyyy  HH:mm"));
+                        auto* typeItem = new QTableWidgetItem(o["kind"].toString());
+                        typeItem->setForeground(QColor(design::kFgMuted));
+                        m_table->setItem(i, 0, nameItem);
+                        m_table->setItem(i, 1, sizeItem);
+                        m_table->setItem(i, 2, modItem);
+                        m_table->setItem(i, 3, typeItem);
+                        m_table->setRowHeight(i, 38);
+                    }
+                }
+            }
         }
-        QMimeDatabase mime;
-        m_table->setRowCount(static_cast<int>(m_entries.size()));
-        for (int i = 0; i < m_entries.size(); ++i) {
-            const auto& info = m_entries[i];
-            auto* nameItem = new QTableWidgetItem(" " + info.fileName());
-            nameItem->setIcon(fileIconFor(info));
-            auto* sizeItem = new QTableWidgetItem(info.isDir() ? "—" : formatBytes(info.size()));
-            sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            auto* modItem = new QTableWidgetItem(info.lastModified().toString("MMM d, yyyy  HH:mm"));
-            const QString kind = info.isDir() ? "Folder" : mime.mimeTypeForFile(info).comment();
-            auto* typeItem = new QTableWidgetItem(kind.isEmpty() ? "File" : kind);
-            typeItem->setForeground(QColor(design::kFgMuted));
-            m_table->setItem(i, 0, nameItem);
-            m_table->setItem(i, 1, sizeItem);
-            m_table->setItem(i, 2, modItem);
-            m_table->setItem(i, 3, typeItem);
-            m_table->setRowHeight(i, 38);
+        if (!usedBlood) {
+            QDir dir(m_current);
+            const QString fl = filt.toLower();
+            QFileInfoList entries = dir.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot,
+                                                      QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+            for (const auto& info : entries) {
+                if (!fl.isEmpty() && !info.fileName().toLower().contains(fl)) continue;
+                m_entries.push_back(info);
+            }
+            QMimeDatabase mime;
+            m_table->setRowCount(static_cast<int>(m_entries.size()));
+            for (int i = 0; i < m_entries.size(); ++i) {
+                const auto& info = m_entries[i];
+                auto* nameItem = new QTableWidgetItem(" " + info.fileName());
+                nameItem->setIcon(fileIconFor(info));
+                auto* sizeItem = new QTableWidgetItem(info.isDir() ? "—" : formatBytes(info.size()));
+                sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                auto* modItem = new QTableWidgetItem(info.lastModified().toString("MMM d, yyyy  HH:mm"));
+                const QString kind = info.isDir() ? "Folder" : mime.mimeTypeForFile(info).comment();
+                auto* typeItem = new QTableWidgetItem(kind.isEmpty() ? "File" : kind);
+                typeItem->setForeground(QColor(design::kFgMuted));
+                m_table->setItem(i, 0, nameItem);
+                m_table->setItem(i, 1, sizeItem);
+                m_table->setItem(i, 2, modItem);
+                m_table->setItem(i, 3, typeItem);
+                m_table->setRowHeight(i, 38);
+            }
         }
         if (!m_entries.isEmpty()) m_table->setCurrentCell(0, 0);
         updateInspector();

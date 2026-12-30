@@ -9,11 +9,15 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -275,29 +279,59 @@ private:
             if (QWidget* w = item->widget()) w->deleteLater();
             delete item;
         }
-        const QString q = m_search->text().trimmed().toLower();
-        QDir d(notesDir());
-        const QFileInfoList files = d.entryInfoList({"*.md"}, QDir::Files, QDir::Time);
+        const QString q = m_search->text().trimmed();
         m_paths.clear();
-        for (const auto& info : files) {
-            QFile f(info.absoluteFilePath());
-            QString text;
-            if (f.open(QIODevice::ReadOnly)) text = QString::fromUtf8(f.readAll());
-            const QStringList lines = text.split('\n');
-            const QString title = lines.value(0).remove(QRegularExpression("^#+\\s*")).trimmed();
-            QString snippet;
-            for (int i = 1; i < lines.size(); ++i) {
-                const QString cand = lines[i].trimmed();
-                if (!cand.isEmpty()) { snippet = cand; break; }
+
+        bool usedBlood = false;
+        const QString bloodBin = QStringLiteral("/usr/local/bin/coustom-notes-index");
+        if (QFileInfo::exists(bloodBin)) {
+            QStringList args = {"--dir", notesDir(), "list"};
+            if (!q.isEmpty()) args << "--query" << q;
+            QProcess proc;
+            proc.start(bloodBin, args);
+            if (proc.waitForFinished(2500) && proc.exitCode() == 0) {
+                const QJsonDocument doc = QJsonDocument::fromJson(proc.readAllStandardOutput());
+                if (doc.isArray()) {
+                    usedBlood = true;
+                    for (const auto& v : doc.array()) {
+                        const QJsonObject o = v.toObject();
+                        const QString path = o["path"].toString();
+                        const QString title = o["title"].toString();
+                        const QString snippet = o["snippet"].toString();
+                        const qint64 modS = static_cast<qint64>(o["modified_s"].toDouble());
+                        const QString when = QDateTime::fromSecsSinceEpoch(modS).toString("MMM d  ·  HH:mm");
+                        m_paths.push_back(path);
+                        auto* card = new NoteCard(title, snippet, when, path == m_currentPath);
+                        connect(card, &QPushButton::clicked, this, [this, path]() { openPath(path); });
+                        m_listLay->addWidget(card);
+                    }
+                }
             }
-            const QString shownTitle = title.isEmpty() ? info.baseName() : title;
-            if (!q.isEmpty() && !shownTitle.toLower().contains(q) && !text.toLower().contains(q)) continue;
-            const QString path = info.absoluteFilePath();
-            m_paths.push_back(path);
-            auto* card = new NoteCard(shownTitle, snippet, info.lastModified().toString("MMM d  ·  HH:mm"),
-                                      path == m_currentPath);
-            connect(card, &QPushButton::clicked, this, [this, path]() { openPath(path); });
-            m_listLay->addWidget(card);
+        }
+        if (!usedBlood) {
+            const QString ql = q.toLower();
+            QDir d(notesDir());
+            const QFileInfoList files = d.entryInfoList({"*.md"}, QDir::Files, QDir::Time);
+            for (const auto& info : files) {
+                QFile f(info.absoluteFilePath());
+                QString text;
+                if (f.open(QIODevice::ReadOnly)) text = QString::fromUtf8(f.readAll());
+                const QStringList lines = text.split('\n');
+                const QString title = lines.value(0).remove(QRegularExpression("^#+\\s*")).trimmed();
+                QString snippet;
+                for (int i = 1; i < lines.size(); ++i) {
+                    const QString cand = lines[i].trimmed();
+                    if (!cand.isEmpty()) { snippet = cand; break; }
+                }
+                const QString shownTitle = title.isEmpty() ? info.baseName() : title;
+                if (!ql.isEmpty() && !shownTitle.toLower().contains(ql) && !text.toLower().contains(ql)) continue;
+                const QString path = info.absoluteFilePath();
+                m_paths.push_back(path);
+                auto* card = new NoteCard(shownTitle, snippet, info.lastModified().toString("MMM d  ·  HH:mm"),
+                                          path == m_currentPath);
+                connect(card, &QPushButton::clicked, this, [this, path]() { openPath(path); });
+                m_listLay->addWidget(card);
+            }
         }
         m_countLbl->setText(QStringLiteral("%1 NOTE%2").arg(m_paths.size()).arg(m_paths.size() == 1 ? "" : "S"));
     }
@@ -340,15 +374,30 @@ private:
     void saveCurrent() {
         if (!m_dirty || m_currentPath.isEmpty()) return;
         const QString title = m_titleEdit->text().trimmed().isEmpty() ? "Untitled Note" : m_titleEdit->text().trimmed();
-        QSaveFile f(m_currentPath);
-        if (f.open(QIODevice::WriteOnly)) {
-            f.write(("# " + title + "\n\n" + m_editor->toPlainText()).toUtf8());
-            if (f.commit()) {
-                m_dirty = false;
-                m_saveDot->setStyleSheet("color: #73daca; font-size: 10px;");
-                m_saveLbl->setText("Saved " + QTime::currentTime().toString("HH:mm"));
-                reloadList();
+        const QByteArray payload = ("# " + title + "\n\n" + m_editor->toPlainText()).toUtf8();
+        bool saved = false;
+        const QString bloodBin = QStringLiteral("/usr/local/bin/coustom-notes-index");
+        if (QFileInfo::exists(bloodBin)) {
+            QProcess proc;
+            proc.start(bloodBin, {"save", m_currentPath});
+            if (proc.waitForStarted(1500)) {
+                proc.write(payload);
+                proc.closeWriteChannel();
+                saved = proc.waitForFinished(2500) && proc.exitCode() == 0;
             }
+        }
+        if (!saved) {
+            QSaveFile f(m_currentPath);
+            if (f.open(QIODevice::WriteOnly)) {
+                f.write(payload);
+                saved = f.commit();
+            }
+        }
+        if (saved) {
+            m_dirty = false;
+            m_saveDot->setStyleSheet("color: #73daca; font-size: 10px;");
+            m_saveLbl->setText("Saved " + QTime::currentTime().toString("HH:mm"));
+            reloadList();
         }
     }
 

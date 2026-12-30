@@ -1,0 +1,31 @@
+namespace notes
+
+test "counts words chars and lines" {
+    let (w, c, l) = count_stats("hello world\nsecond line")
+    assert w == 4
+    assert c == 23
+    assert l == 2
+    let (w0, c0, l0) = count_stats("")
+    assert w0 == 0 && c0 == 0 && l0 == 0
+}
+
+test "lists and filters markdown notes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/notes")?
+        std.sys.write_text("/notes/a.md", "# Blood Ideas\n\nBuild native helpers\n")?
+        std.sys.write_text("/notes/b.md", "# Groceries\n\nMilk and bread\n")?
+        std.sys.write_text("/notes/ignore.txt", "skip me\n")?
+
+        let all = list_notes("/notes", "")
+        assert all.len() == 2
+        let filtered = list_notes("/notes", "helpers")
+        assert filtered.len() == 1
+        let first = filtered.get_cloned(0)
+        if first is .Some(n) {
+            assert n.title == "Blood Ideas"
+            assert n.snippet == "Build native helpers"
+        } else {
+            assert false
+        }
+    }
+}

@@ -19,6 +19,10 @@ BLOOD_TOOLS=(
     "status:status.main:coustom-status"
     "config:config.main:coustom-config"
     "display:display.main:coustom-display"
+    "calc:calc.main:coustom-calc-eval"
+    "monitor:monitor.main:coustom-monitor-data"
+    "notes:notes.main:coustom-notes-index"
+    "files:files.main:coustom-files-list"
 )
 
 # Always strip first so a cached rootfs cannot keep a stale toolchain or tool.

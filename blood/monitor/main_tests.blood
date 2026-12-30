@@ -1,0 +1,34 @@
+namespace monitor
+
+test "parses proc telemetry and sorts top processes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc/100")?
+        std.sys.Fs.make_dir_all("/proc/200")?
+        std.sys.write_text("/proc/stat", "cpu  100 10 20 70 5 0 0 0\n")?
+        std.sys.write_text("/proc/meminfo", "MemTotal:  4096000 kB\nMemAvailable:  1024000 kB\n")?
+        std.sys.write_text("/proc/loadavg", "0.75 0.50 0.25 1/100 200\n")?
+        std.sys.write_text("/proc/uptime", "125.4 300.0\n")?
+        std.sys.write_text("/proc/100/status", "Name:\tsmall\nState:\tS (sleeping)\nVmRSS:\t10240 kB\n")?
+        std.sys.write_text("/proc/100/stat", "100 (small) S 1 1 1 0 -1 0 0 0 0 0 12 3 0 0\n")?
+        std.sys.write_text("/proc/200/status", "Name:\tbig app\nState:\tR (running)\nVmRSS:\t51200 kB\n")?
+        std.sys.write_text("/proc/200/stat", "200 (big app) R 1 1 1 0 -1 0 0 0 0 0 40 10 0 0\n")?
+
+        let snap = collect(10)
+        assert snap.cpu_total == 205
+        assert snap.cpu_idle == 75
+        assert snap.mem_total_mib == 4000
+        assert snap.mem_used_mib == 3000
+        assert snap.uptime_s == 125
+        assert snap.load_1m == "0.75"
+        assert snap.procs.len() == 2
+        let p0 = snap.procs.get_cloned(0)
+        if p0 is .Some(first) {
+            assert first.pid == 200
+            assert first.name == "big app"
+            assert first.state == "R"
+            assert first.ticks == 50
+        } else {
+            assert false
+        }
+    }
+}

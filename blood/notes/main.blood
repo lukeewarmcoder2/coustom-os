@@ -1,0 +1,220 @@
+/// `coustom-notes-index`: index, search, count, and atomically save Markdown notes.
+namespace notes
+
+priv const USAGE: str = "usage: coustom-notes-index [--dir DIR] [list [--query Q] | save FILE | stats]\n"
+
+@derive(std.Json)
+pub struct NoteSummary {
+    pub path: str,
+    pub name: str,
+    pub title: str,
+    pub snippet: str,
+    pub modified_s: i64,
+    pub words: u64,
+    pub chars: u64,
+    pub lines: u64,
+}
+
+priv fn ascii_lower(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65 && b <= 90 { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => text.clone(),
+    }
+}
+
+priv fn strip_heading(line: str) -> str {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == 35 {
+        i += 1
+    }
+    while i < line.len() && (line.byte(i) == 32 || line.byte(i) == 9) {
+        i += 1
+    }
+    let out = std.bytes.Bytes.with_capacity(line.len() - i)
+    while i < line.len() {
+        out.push_byte(line.byte(i))
+        i += 1
+    }
+    let s = out.to_str() catch {
+        std.Malformed { .. } => line.trim(),
+    }
+    s.trim()
+}
+
+pub fn count_stats(text: str) -> (u64, u64, u64) {
+    let chars = text.len()
+    let lines: u64 = if chars == 0 { 0 } else { 1 }
+    let words: u64 = 0
+    let in_word = false
+    for i in 0..chars {
+        let b = text.byte(i)
+        if b == 10 { lines += 1 }
+        let ws = b == 32 || b == 9 || b == 10 || b == 13
+        if ws {
+            in_word = false
+        } else if !in_word {
+            words += 1
+            in_word = true
+        }
+    }
+    (words, chars, lines)
+}
+
+priv fn summarize_text(path: str, name: str, text: str, modified_s: i64) -> NoteSummary {
+    let title = ""
+    let snippet = ""
+    let idx: u64 = 0
+    for raw in text.lines() {
+        let line = raw.trim()
+        if idx == 0 {
+            title = strip_heading(line)
+        } else if snippet.is_empty() && !line.is_empty() {
+            snippet = line
+        }
+        idx += 1
+    }
+    if title.is_empty() {
+        title = name.replace(".md", "")
+    }
+    let (words, chars, lines) = count_stats(text)
+    NoteSummary {
+        path: path.clone(),
+        name: name.clone(),
+        title: title,
+        snippet: snippet,
+        modified_s: modified_s,
+        words: words,
+        chars: chars,
+        lines: lines,
+    }
+}
+
+priv fn insert_newest_first(mut list: Vec<NoteSummary>, item: NoteSummary) {
+    let out: Vec<NoteSummary> = []
+    let placed = false
+    for i in 0..list.len() {
+        let cur = list.get_cloned(i)
+        if cur is .Some(c) {
+            if !placed && item.modified_s > c.modified_s {
+                out.push(item.clone())
+                placed = true
+            }
+            out.push(c)
+        }
+    }
+    if !placed {
+        out.push(item.clone())
+    }
+    list = out
+}
+
+priv fn file_mod_s(path: str) -> i64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { .. } => return 0,
+    }
+    st.modified.ns / 1_000_000_000
+}
+
+pub fn list_notes(dir: str, query: str) -> Vec<NoteSummary> needs { std.sys.Fs } {
+    let q = ascii_lower(query.trim())
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => return [],
+    }
+    let out: Vec<NoteSummary> = []
+    for i in 0..entries.len() {
+        let ent = entries.get_cloned(i)
+        if ent is .Some(de) {
+            if !de.name.ends_with(".md") {
+                continue
+            }
+            let full = std.path.join(dir, de.name)
+            let text = std.sys.Fs.read_text(full) ?? ""
+            let mod_s = file_mod_s(full)
+            let summary = summarize_text(full, de.name, text, mod_s)
+            if !q.is_empty() && !ascii_lower(summary.title).contains(q) && !ascii_lower(text).contains(q) {
+                continue
+            }
+            insert_newest_first(mut out, summary)
+        }
+    }
+    out
+}
+
+priv fn read_stdin_bytes() -> std.bytes.Bytes needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut buf)?
+        if n == 0 { break }
+    }
+    buf
+}
+
+priv fn default_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.trim().is_empty() {
+        ".local/share/coustom-notes"
+    } else {
+        std.path.join(home, ".local/share/coustom-notes")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let dir = default_dir()
+    let rest: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args.get_cloned(i) ?? ""
+        if a == "--dir" && i + 1 < args.len() {
+            dir = args.get_cloned(i + 1) ?? ""
+            i += 2
+        } else {
+            rest.push(a)
+            i += 1
+        }
+    }
+    let cmd = rest.get_cloned(0) ?? "list"
+    if cmd == "list" {
+        let query = ""
+        if rest.len() == 3 && (rest.get_cloned(1) ?? "") == "--query" {
+            query = rest.get_cloned(2) ?? ""
+        } else if rest.len() != 1 {
+            std.sys.Stdio.eprintln(USAGE.trim())
+            return 2
+        }
+        let items = list_notes(dir, query)
+        return try {
+            std.sys.Stdio.write_out("${std.json.encode(items)}\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+    if cmd == "save" && rest.len() == 2 {
+        let file = rest.get_cloned(1) ?? ""
+        if file.is_empty() {
+            return 2
+        }
+        let payload = read_stdin_bytes() catch {
+            std.sys.IoError { .. } => return 1,
+        }
+        return try {
+            let parent = std.path.parent(file) catch {
+                NotFound { .. } => ".",
+            }
+            if !parent.is_empty() && parent != "." {
+                std.sys.Fs.make_dir_all(parent)?
+            }
+            std.sys.Fs.write_atomic(file, payload)?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+    std.sys.Stdio.eprintln(USAGE.trim())
+    2
+}

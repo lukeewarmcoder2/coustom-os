@@ -1,0 +1,240 @@
+/// `coustom-monitor-data`: read /proc telemetry and top processes as JSON.
+namespace monitor
+
+priv const USAGE: str = "usage: coustom-monitor-data [--json] [--limit N]\n"
+
+@derive(std.Json)
+pub struct ProcEntry {
+    pub pid: u64,
+    pub name: str,
+    pub state: str,
+    pub mem_mib: f64,
+    pub ticks: u64,
+}
+
+@derive(std.Json)
+pub struct Snapshot {
+    pub cpu_total: u64,
+    pub cpu_idle: u64,
+    pub mem_total_mib: u64,
+    pub mem_used_mib: u64,
+    pub mem_pct: f64,
+    pub load_1m: str,
+    pub load_5m: str,
+    pub load_15m: str,
+    pub uptime_s: u64,
+    pub procs: Vec<ProcEntry>,
+}
+
+priv fn slurp(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+priv fn parse_u64_safe(s: str) -> u64 {
+    std.num.parse_u64(s.trim()) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+priv fn split_spaces(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            if cur.len() > 0 {
+                let tok = cur.to_str() catch {
+                    std.Malformed { .. } => { cur = std.bytes.Bytes.new(); continue },
+                }
+                if !tok.is_empty() { out.push(tok) }
+                cur = std.bytes.Bytes.new()
+            }
+        } else {
+            cur.push_byte(b)
+        }
+    }
+    if cur.len() > 0 {
+        let tok = cur.to_str() catch {
+            std.Malformed { .. } => line.trim(),
+        }
+        if !tok.is_empty() { out.push(tok) }
+    }
+    out
+}
+
+priv fn parse_cpu_stat(text: str) -> (u64, u64) {
+    for line in text.lines() {
+        if line.starts_with("cpu ") {
+            let parts = split_spaces(line)
+            if parts.len() < 5 {
+                return (0, 0)
+            }
+            let total: u64 = 0
+            for i in 1..parts.len() {
+                total += parse_u64_safe(parts.get_cloned(i) ?? "0")
+            }
+            let idle = parse_u64_safe(parts.get_cloned(4) ?? "0") + parse_u64_safe(parts.get_cloned(5) ?? "0")
+            return (total, idle)
+        }
+    }
+    (0, 0)
+}
+
+priv fn parse_mem_kb(text: str, key: str) -> u64 {
+    for line in text.lines() {
+        if line.starts_with(key) {
+            let rest = line.replace(key, "").trim()
+            let parts = split_spaces(rest)
+            return parse_u64_safe(parts.get_cloned(0) ?? "0")
+        }
+    }
+    0
+}
+
+priv fn parse_proc_ticks(stat_text: str) -> u64 {
+    let rp: u64 = 0
+    let found = false
+    for i in 0..stat_text.len() {
+        if stat_text.byte(i) == 41 {
+            rp = i
+            found = true
+        }
+    }
+    if !found || rp + 2 >= stat_text.len() {
+        return 0
+    }
+    let buf = std.bytes.Bytes.with_capacity(stat_text.len() - rp - 2)
+    for i in (rp + 2)..stat_text.len() {
+        buf.push_byte(stat_text.byte(i))
+    }
+    let tail = buf.to_str() catch {
+        std.Malformed { .. } => return 0,
+    }
+    let fields = tail.split(" ")
+    parse_u64_safe(fields.get_cloned(11) ?? "0") + parse_u64_safe(fields.get_cloned(12) ?? "0")
+}
+
+priv fn parse_proc(pid: u64, status_text: str, stat_text: str) -> Option<ProcEntry> {
+    let name = ""
+    let state = "S"
+    let mem_kb: u64 = 0
+    for line in status_text.lines() {
+        if line.starts_with("Name:") {
+            name = line.replace("Name:", "").trim()
+        } else if line.starts_with("State:") {
+            let parts = split_spaces(line.replace("State:", ""))
+            state = parts.get_cloned(0) ?? "S"
+        } else if line.starts_with("VmRSS:") {
+            let parts = split_spaces(line.replace("VmRSS:", ""))
+            mem_kb = parse_u64_safe(parts.get_cloned(0) ?? "0")
+        }
+    }
+    if name.is_empty() {
+        return .None
+    }
+    .Some(ProcEntry {
+        pid: pid,
+        name: name,
+        state: state,
+        mem_mib: mem_kb.to_f64() / 1024.0,
+        ticks: parse_proc_ticks(stat_text),
+    })
+}
+
+priv fn insert_sorted_top(mut list: Vec<ProcEntry>, entry: ProcEntry, limit: u64) {
+    let inserted = false
+    let n = list.len()
+    let out: Vec<ProcEntry> = []
+    for i in 0..n {
+        let cur = list.get_cloned(i)
+        if cur is .Some(c) {
+            if !inserted && (entry.mem_mib > c.mem_mib || (entry.mem_mib == c.mem_mib && entry.pid < c.pid)) {
+                out.push(entry.clone())
+                inserted = true
+            }
+            if out.len() < limit {
+                out.push(c)
+            }
+        }
+    }
+    if !inserted && out.len() < limit {
+        out.push(entry.clone())
+    }
+    list = out
+}
+
+/// Collects a full `/proc` telemetry snapshot sorted by descending RSS memory.
+pub fn collect(limit: u64) -> Snapshot needs { std.sys.Fs } {
+    let (cpu_total, cpu_idle) = parse_cpu_stat(slurp("/proc/stat"))
+    let meminfo = slurp("/proc/meminfo")
+    let total_kb = parse_mem_kb(meminfo, "MemTotal:")
+    let avail_kb = parse_mem_kb(meminfo, "MemAvailable:")
+    let used_kb = if total_kb > avail_kb { total_kb - avail_kb } else { 0 }
+    let mem_pct = if total_kb > 0 { 100.0 * used_kb.to_f64() / total_kb.to_f64() } else { 0.0 }
+
+    let load_parts = split_spaces(slurp("/proc/loadavg"))
+    let up_parts = slurp("/proc/uptime").trim().split(".")
+    let uptime_s = parse_u64_safe(up_parts.get_cloned(0) ?? "0")
+
+    let procs: Vec<ProcEntry> = []
+    let entries = std.sys.Fs.list("/proc") catch {
+        std.sys.IoError { .. } => [],
+    }
+    for i in 0..entries.len() {
+        let item = entries.get_cloned(i)
+        if item is .Some(de) {
+            let pid = std.num.parse_u64(de.name) catch {
+                std.Malformed { .. } => continue,
+                std.Overflow { .. } => continue,
+            }
+            let st = slurp("/proc/${de.name}/status")
+            if st.is_empty() {
+                continue
+            }
+            let stat = slurp("/proc/${de.name}/stat")
+            if parse_proc(pid, st, stat) is .Some(proc_entry) {
+                insert_sorted_top(mut procs, proc_entry, limit)
+            }
+        }
+    }
+
+    Snapshot {
+        cpu_total: cpu_total,
+        cpu_idle: cpu_idle,
+        mem_total_mib: total_kb / 1024,
+        mem_used_mib: used_kb / 1024,
+        mem_pct: mem_pct,
+        load_1m: load_parts.get_cloned(0) ?? "0.00",
+        load_5m: load_parts.get_cloned(1) ?? "0.00",
+        load_15m: load_parts.get_cloned(2) ?? "0.00",
+        uptime_s: uptime_s,
+        procs: procs,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let limit: u64 = 60
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args.get_cloned(i) ?? ""
+        if a == "--json" {
+            i += 1
+        } else if a == "--limit" && i + 1 < args.len() {
+            limit = parse_u64_safe(args.get_cloned(i + 1) ?? "60")
+            if limit == 0 { limit = 60 }
+            i += 2
+        } else {
+            std.sys.Stdio.eprintln(USAGE.trim())
+            return 2
+        }
+    }
+    let snap = collect(limit)
+    try {
+        std.sys.Stdio.write_out("${std.json.encode(snap)}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

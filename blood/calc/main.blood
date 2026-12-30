@@ -1,0 +1,295 @@
+/// `coustom-calc-eval`: exact recursive-descent scientific expression evaluator.
+namespace calc
+
+priv const USAGE: str = "usage: coustom-calc-eval [--json] EXPR\n"
+
+@derive(std.Json)
+pub struct EvalResult {
+    pub ok: bool,
+    pub value: f64,
+    pub error: str,
+}
+
+priv struct Parser {
+    input: str,
+    pos: u64,
+}
+
+priv fn skip_ws(mut p: Parser) {
+    let n = p.input.len()
+    while p.pos < n {
+        let b = p.input.byte(p.pos)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            p.pos += 1
+        } else {
+            break
+        }
+    }
+}
+
+priv fn match_byte(mut p: Parser, target: u8) -> bool {
+    skip_ws(mut p)
+    if p.pos < p.input.len() && p.input.byte(p.pos) == target {
+        p.pos += 1
+        return true
+    }
+    false
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn is_letter(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+priv fn lower_slice(s: str, start: u64, stop: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(stop - start)
+    let i = start
+    while i < stop {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => s.clone(),
+    }
+}
+
+priv fn slice_str(s: str, start: u64, stop: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(stop - start)
+    let i = start
+    while i < stop {
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => s.clone(),
+    }
+}
+
+priv fn parse_add(mut p: Parser) -> Result<f64, str> {
+    let v = match parse_mul(mut p) {
+        .Ok(x) => x,
+        .Err(e) => return .Err(e),
+    }
+    loop {
+        if match_byte(mut p, 43) {
+            match parse_mul(mut p) {
+                .Ok(r) => v += r,
+                .Err(e) => return .Err(e),
+            }
+        } else if match_byte(mut p, 45) {
+            match parse_mul(mut p) {
+                .Ok(r) => v -= r,
+                .Err(e) => return .Err(e),
+            }
+        } else {
+            break
+        }
+    }
+    .Ok(v)
+}
+
+priv fn parse_mul(mut p: Parser) -> Result<f64, str> {
+    let v = match parse_pow(mut p) {
+        .Ok(x) => x,
+        .Err(e) => return .Err(e),
+    }
+    loop {
+        if match_byte(mut p, 42) {
+            match parse_pow(mut p) {
+                .Ok(r) => v *= r,
+                .Err(e) => return .Err(e),
+            }
+        } else if match_byte(mut p, 47) {
+            match parse_pow(mut p) {
+                .Ok(d) => {
+                    if d == 0.0 {
+                        return .Err("Division by zero")
+                    }
+                    v /= d
+                },
+                .Err(e) => return .Err(e),
+            }
+        } else if match_byte(mut p, 37) {
+            match parse_pow(mut p) {
+                .Ok(d) => {
+                    if d == 0.0 {
+                        return .Err("Modulo by zero")
+                    }
+                    let q = std.f64.trunc(v / d)
+                    v = v - q * d
+                },
+                .Err(e) => return .Err(e),
+            }
+        } else {
+            break
+        }
+    }
+    .Ok(v)
+}
+
+priv fn parse_pow(mut p: Parser) -> Result<f64, str> {
+    let base = match parse_unary(mut p) {
+        .Ok(x) => x,
+        .Err(e) => return .Err(e),
+    }
+    if match_byte(mut p, 94) {
+        let exp = match parse_pow(mut p) {
+            .Ok(x) => x,
+            .Err(e) => return .Err(e),
+        }
+        return .Ok(std.f64.pow(base, exp))
+    }
+    .Ok(base)
+}
+
+priv fn parse_unary(mut p: Parser) -> Result<f64, str> {
+    if match_byte(mut p, 45) {
+        return match parse_unary(mut p) {
+            .Ok(x) => .Ok(-x),
+            .Err(e) => .Err(e),
+        }
+    }
+    if match_byte(mut p, 43) {
+        return parse_unary(mut p)
+    }
+    parse_primary(mut p)
+}
+
+priv fn parse_primary(mut p: Parser) -> Result<f64, str> {
+    skip_ws(mut p)
+    if match_byte(mut p, 40) {
+        let v = match parse_add(mut p) {
+            .Ok(x) => x,
+            .Err(e) => return .Err(e),
+        }
+        if !match_byte(mut p, 41) {
+            return .Err("Missing ')'")
+        }
+        return .Ok(v)
+    }
+
+    let n = p.input.len()
+    if p.pos < n && (is_digit(p.input.byte(p.pos)) || p.input.byte(p.pos) == 46) {
+        let start = p.pos
+        while p.pos < n && (is_digit(p.input.byte(p.pos)) || p.input.byte(p.pos) == 46) {
+            p.pos += 1
+        }
+        let num_str = slice_str(p.input, start, p.pos)
+        let parsed = std.num.parse_f64(num_str) catch {
+            std.Malformed { .. } => return .Err("Invalid number"),
+        }
+        return .Ok(parsed)
+    }
+
+    if p.pos < n && is_letter(p.input.byte(p.pos)) {
+        let start = p.pos
+        while p.pos < n && is_letter(p.input.byte(p.pos)) {
+            p.pos += 1
+        }
+        let id = lower_slice(p.input, start, p.pos)
+        if id == "pi" {
+            return .Ok(std.f64.PI)
+        }
+        if id == "e" {
+            return .Ok(std.f64.E)
+        }
+        if !match_byte(mut p, 40) {
+            return .Err("Expected '(' after ${id}")
+        }
+        let arg = match parse_add(mut p) {
+            .Ok(x) => x,
+            .Err(e) => return .Err(e),
+        }
+        if !match_byte(mut p, 41) {
+            return .Err("Missing ')'")
+        }
+        if id == "sin" { return .Ok(std.f64.sin(arg)) }
+        if id == "cos" { return .Ok(std.f64.cos(arg)) }
+        if id == "tan" { return .Ok(std.f64.tan(arg)) }
+        if id == "sqrt" {
+            if arg < 0.0 { return .Err("Negative sqrt") }
+            return .Ok(std.f64.sqrt(arg))
+        }
+        if id == "ln" {
+            if arg <= 0.0 { return .Err("Domain error") }
+            return .Ok(std.f64.ln(arg))
+        }
+        if id == "log" {
+            if arg <= 0.0 { return .Err("Domain error") }
+            return .Ok(std.f64.log10(arg))
+        }
+        if id == "abs" { return .Ok(std.f64.abs(arg)) }
+        return .Err("Unknown function: ${id}")
+    }
+
+    .Err("Syntax error")
+}
+
+/// Evaluates `expr` with strict operator precedence and domain validation.
+pub fn eval(expr: str) -> EvalResult {
+    let p = Parser { input: expr.clone(), pos: 0 }
+    let res = parse_add(mut p)
+    match res {
+        .Err(e) => EvalResult { ok: false, value: 0.0, error: e },
+        .Ok(val) => {
+            skip_ws(mut p)
+            if p.pos < p.input.len() {
+                EvalResult { ok: false, value: 0.0, error: "Unexpected token" }
+            } else if !std.f64.is_finite(val) {
+                EvalResult { ok: false, value: 0.0, error: "Math domain error" }
+            } else {
+                EvalResult { ok: true, value: val, error: "" }
+            }
+        },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let json = false
+    let expr = ""
+    let has_expr = false
+    for i in 0..args.len() {
+        let a = args.get_cloned(i) ?? ""
+        if a == "--json" {
+            json = true
+        } else if !has_expr {
+            expr = a
+            has_expr = true
+        } else {
+            std.sys.Stdio.eprintln(USAGE.trim())
+            return 2
+        }
+    }
+    if !has_expr {
+        std.sys.Stdio.eprintln(USAGE.trim())
+        return 2
+    }
+    let res = eval(expr)
+    let out = if json {
+        "${std.json.encode(res)}\n"
+    } else if res.ok {
+        "${res.value}\n"
+    } else {
+        "${res.error}\n"
+    }
+    try {
+        if res.ok || json {
+            std.sys.Stdio.write_out(out)?
+            0
+        } else {
+            std.sys.Stdio.eprintln(res.error)
+            1
+        }
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
