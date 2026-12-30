@@ -53,6 +53,7 @@ DEFAULTS = {
 
     # Desktop
     "wallpaper": "",                  # Empty = solid colour
+    "wallpaper_mode": "fill",         # fill, fit, stretch, center, tile
     "desktop_bg": "#181825",          # Deep dark blue-black
 
     # File manager

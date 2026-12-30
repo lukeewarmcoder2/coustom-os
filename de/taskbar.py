@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from PyQt6.QtCore import Qt, QTimer, QSize
-from PyQt6.QtGui import QFont, QColor, QPainter, QIcon
+from PyQt6.QtGui import QFont, QColor, QGuiApplication, QPainter, QIcon
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QLabel, QSizePolicy,
     QApplication, QSpacerItem, QFrame,
@@ -44,6 +44,13 @@ _NET_WM_STATE_ADD = 1
 _NET_WM_STATE_TOGGLE = 2
 
 NORMAL_WINDOW_TYPE = "_NET_WM_WINDOW_TYPE_NORMAL"
+_DOCK_WINDOW_TYPE = "_NET_WM_WINDOW_TYPE_DOCK"
+_DOCK_WM_STATES = (
+    "_NET_WM_STATE_ABOVE",
+    "_NET_WM_STATE_STICKY",
+    "_NET_WM_STATE_SKIP_TASKBAR",
+    "_NET_WM_STATE_SKIP_PAGER",
+)
 NON_TASKBAR_WINDOW_TYPES = frozenset({
     "_NET_WM_WINDOW_TYPE_DOCK",
     "_NET_WM_WINDOW_TYPE_DESKTOP",
@@ -109,16 +116,27 @@ class EWMHHelper:
         except Exception:
             pass
 
-    def set_strut(self, wid: int, height: int):
+    def set_strut(self, wid: int, height: int, x: int = 0, width: int | None = None):
         """Reserve space at the bottom of the screen via _NET_WM_STRUT_PARTIAL."""
         try:
             w = self.dpy.create_resource_object("window", wid)
-            screen_h = self.dpy.screen().height_in_pixels
+            screen_w = self.dpy.screen().width_in_pixels
+            start_x = max(0, x)
+            end_x = max(start_x, (x + width - 1) if width is not None else (screen_w - 1))
             # strut: left, right, top, bottom, left_y1, left_y2, right_y1, right_y2,
             #        top_x1, top_x2, bottom_x1, bottom_x2
-            strut = [0, 0, 0, height, 0, 0, 0, 0, 0, 0, 0, self.dpy.screen().width_in_pixels]
+            strut = [0, 0, 0, height, 0, 0, 0, 0, 0, 0, start_x, end_x]
             w.change_property(self.atom("_NET_WM_STRUT_PARTIAL"), self.atom("CARDINAL"), 32, strut)
             w.change_property(self.atom("_NET_WM_STRUT"), self.atom("CARDINAL"), 32, [0, 0, 0, height])
+            self.dpy.flush()
+        except Exception:
+            pass
+
+    def lower_window(self, wid: int):
+        """Lower *wid* to the bottom of the X11 stacking order."""
+        try:
+            w = self.dpy.create_resource_object("window", wid)
+            w.configure(stack_mode=X.Below)
             self.dpy.flush()
         except Exception:
             pass
@@ -269,7 +287,9 @@ class Taskbar(QWidget):
         self._volume_status = VolumeStatus(available=False, detail="Checking audio...")
         self._network_status = NetworkStatus(available=False, detail="Checking network...")
 
+        self._screen_conn_target = None
         self._setup_window()
+        self._bind_screen_signals()
         self._build_ui()
         self._build_popups()
         self._start_timers()
@@ -279,24 +299,67 @@ class Taskbar(QWidget):
     # -- window setup -------------------------------------------------------
 
     def _setup_window(self):
+        # Do NOT combine Qt.WindowType.Tool with WA_X11NetWmWindowTypeDock:
+        # Qt6 XCB can emit UTILITY/transient hints that let Openbox lower the
+        # taskbar behind the fullscreen desktop window when the desktop is clicked.
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_X11NetWmWindowTypeDock)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_X11NetWmWindowTypeDock, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFixedHeight(settings["taskbar_height"])
 
         screen = QApplication.primaryScreen()
-        geo = screen.availableGeometry() if screen else None
+        geo = screen.geometry() if screen else None
         if geo:
-            self.setGeometry(geo.x(), geo.y() + geo.height(), geo.width(), settings["taskbar_height"])
+            h = settings["taskbar_height"]
+            self.setGeometry(geo.x(), geo.y() + geo.height() - h, geo.width(), h)
         else:
             self.resize(1920, settings["taskbar_height"])
 
         self.setStyleSheet(f"background: {settings['taskbar_bg']};")
 
-    def _position_at_bottom(self):
+    def _bind_screen_signals(self):
+        app = QApplication.instance()
+        if app is not None:
+            app.primaryScreenChanged.connect(self._on_primary_screen_changed)
+        self._connect_screen(QApplication.primaryScreen())
+
+    def _connect_screen(self, screen):
+        if self._screen_conn_target is screen:
+            return
+        if self._screen_conn_target is not None:
+            try:
+                self._screen_conn_target.geometryChanged.disconnect(self._position_at_bottom)
+            except (TypeError, RuntimeError):
+                pass
+        self._screen_conn_target = screen
+        if screen is not None:
+            screen.geometryChanged.connect(self._position_at_bottom)
+
+    def _on_primary_screen_changed(self, screen):
+        self._connect_screen(screen)
+        self._position_at_bottom()
+
+    def _apply_dock_hints(self, send_message: bool = False):
+        """Force _NET_WM_WINDOW_TYPE_DOCK and sticky/above/skip states."""
+        if not self._ewmh:
+            return
+        try:
+            wid = int(self.winId())
+        except Exception:
+            return
+        if not wid:
+            return
+        if not send_message:
+            QGuiApplication.sync()
+        self._ewmh.set_window_type(wid, _DOCK_WINDOW_TYPE)
+        self._ewmh.add_wm_state(wid, _DOCK_WM_STATES, send_message=send_message)
+
+    def _position_at_bottom(self, _geo=None):
         """Place the taskbar at the very bottom of the primary screen."""
         screen = QApplication.primaryScreen()
         if screen is None:
@@ -305,9 +368,12 @@ class Taskbar(QWidget):
         h = settings["taskbar_height"]
         self.setGeometry(geo.x(), geo.y() + geo.height() - h, geo.width(), h)
 
-        # Tell the WM to reserve space so windows don't overlap us.
+        # Re-assert dock hints, stacking order, and strut reservation.
         if self._ewmh and self.winId():
-            self._ewmh.set_strut(int(self.winId()), h)
+            wid = int(self.winId())
+            self._apply_dock_hints(send_message=True)
+            self._ewmh.set_strut(wid, h, x=geo.x(), width=geo.width())
+        self.raise_()
 
     # -- UI -----------------------------------------------------------------
 
@@ -630,6 +696,12 @@ class Taskbar(QWidget):
 
     # -- show override (position after the WM has placed us) ----------------
 
+    def show(self):
+        self._apply_dock_hints(send_message=False)
+        super().show()
+
     def showEvent(self, event):
         super().showEvent(event)
+        self._apply_dock_hints(send_message=False)
+        QTimer.singleShot(0, lambda: self._apply_dock_hints(send_message=True))
         QTimer.singleShot(50, self._position_at_bottom)
