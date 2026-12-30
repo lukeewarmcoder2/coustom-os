@@ -216,3 +216,26 @@ def make_status_dot_icon(active: bool, size: int = 12) -> QIcon:
     p.drawEllipse(QRectF(pad, pad, size - 2 * pad, size - 2 * pad))
     p.end()
     return QIcon(pm)
+
+
+def make_eye_icon(visible: bool, color: str | None = None, size: int = 16) -> QIcon:
+    """Eye / eye-off icon for password visibility toggles."""
+    fg = _resolve_color(color)
+    pm, p = _new_canvas(size)
+    pen = QPen(fg, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    s = size / 16.0
+    eye = QPainterPath()
+    eye.moveTo(1.8 * s, 8.0 * s)
+    eye.quadTo(8.0 * s, 2.2 * s, 14.2 * s, 8.0 * s)
+    eye.quadTo(8.0 * s, 13.8 * s, 1.8 * s, 8.0 * s)
+    p.drawPath(eye)
+    p.setBrush(fg)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(QRectF(6.3 * s, 6.3 * s, 3.4 * s, 3.4 * s))
+    if not visible:
+        p.setPen(QPen(fg, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(2.8 * s, 13.2 * s), QPointF(13.2 * s, 2.8 * s))
+    p.end()
+    return QIcon(pm)

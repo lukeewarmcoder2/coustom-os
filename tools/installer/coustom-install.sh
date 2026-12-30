@@ -42,6 +42,9 @@ progress() {
 die() {
     local msg="$*"
     printf 'ERROR: %s\n' "${msg}" >&2
+    if [[ -f "${LOG_FILE}" ]]; then
+        tail -n 15 "${LOG_FILE}" >&2 || true
+    fi
     if [[ -w "$(dirname "${LOG_FILE}")" ]] || [[ -w "${LOG_FILE}" ]]; then
         printf '[%s] [ERROR] %s\n' "$(date '+%H:%M:%S')" "${msg}" >>"${LOG_FILE}" || true
     fi
@@ -267,7 +270,7 @@ mkdir -p "${TARGET_DIR}/boot/efi"
 mount "${EFI_PART}" "${TARGET_DIR}/boot/efi"
 
 progress 30 "Extracting system image (this may take a few minutes)..."
-unsquashfs -f -d "${TARGET_DIR}" "${SQUASHFS_PATH}" >>"${LOG_FILE}" 2>&1
+unsquashfs -f -d "${TARGET_DIR}" "${SQUASHFS_PATH}" >>"${LOG_FILE}" 2>&1 || die "Failed to extract ${SQUASHFS_PATH}."
 
 # --- Install kernel & initrd (excluded from squashfs by build/03_build_iso.sh) -
 progress 65 "Installing kernel and initrd..."
@@ -348,6 +351,8 @@ fi
 usermod -aG sudo,audio,video,netdev "${TARGET_USER}"
 printf '%s:%s\n' "${TARGET_USER}" "${PW}" | chpasswd
 unset PW
+pw_status="$(passwd -S "${TARGET_USER}" | awk '{print $2}')"
+[[ "${pw_status}" == "P" ]] || { echo "Password verification failed for ${TARGET_USER} (status=${pw_status})" >&2; exit 1; }
 
 USER_HOME="$(getent passwd "${TARGET_USER}" | cut -d: -f6)"
 mkdir -p "${USER_HOME}/.config/openbox"
@@ -416,7 +421,7 @@ fi
 
 chroot "${TARGET_DIR}" /usr/bin/env \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    grub-mkconfig -o /boot/grub/grub.cfg >>"${LOG_FILE}" 2>&1
+    grub-mkconfig -o /boot/grub/grub.cfg >>"${LOG_FILE}" 2>&1 || die "grub-mkconfig failed."
 
 sync
 progress 100 "Installation complete. You can reboot now."

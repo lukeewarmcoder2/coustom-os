@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 
-from PyQt6.QtCore import QProcess, Qt
+from PyQt6.QtCore import QProcess, Qt, QTimer
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFormLayout, QHBoxLayout,
@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import settings
+from icons import make_eye_icon
 
 _USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 _HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
@@ -56,6 +57,59 @@ def find_backend() -> Path | None:
 
 def detect_boot_mode() -> str:
     return "uefi" if os.path.isdir("/sys/firmware/efi/efivars") else "bios"
+
+
+def detect_default_timezone() -> str:
+    tz_file = Path("/etc/timezone")
+    if tz_file.is_file():
+        try:
+            tz = tz_file.read_text(encoding="utf-8").strip()
+            if tz and (Path("/usr/share/zoneinfo") / tz).is_file():
+                return tz
+        except OSError:
+            pass
+    return "UTC"
+
+
+def attach_password_toggle(line_edit: QLineEdit) -> None:
+    """Add a trailing vector eye icon that toggles password echo mode."""
+    fg = settings["taskbar_fg"]
+    action = line_edit.addAction(
+        make_eye_icon(False, fg, 14),
+        QLineEdit.ActionPosition.TrailingPosition,
+    )
+    action.setToolTip("Show password")
+
+    def toggle():
+        showing = line_edit.echoMode() == QLineEdit.EchoMode.Normal
+        line_edit.setEchoMode(
+            QLineEdit.EchoMode.Password if showing else QLineEdit.EchoMode.Normal
+        )
+        action.setIcon(make_eye_icon(not showing, fg, 14))
+        action.setToolTip("Show password" if showing else "Hide password")
+
+    action.triggered.connect(toggle)
+
+
+def is_caps_lock_on() -> bool:
+    """Best-effort X11 Caps Lock check; returns False when unavailable."""
+    try:
+        from Xlib import display as xdisplay
+        dpy = xdisplay.Display()
+        try:
+            return bool(dpy.get_keyboard_control().led_mask & 1)
+        finally:
+            dpy.close()
+    except Exception:
+        return False
+
+
+def password_strength_hint(pw: str) -> str:
+    if not pw:
+        return ""
+    if len(pw) < 6:
+        return "Note: short password (6+ characters recommended)."
+    return ""
 
 
 def list_installable_disks() -> list[dict]:
@@ -252,11 +306,13 @@ class AccountPage(QWizardPage):
 
         self.pw1_edit = QLineEdit()
         self.pw1_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        attach_password_toggle(self.pw1_edit)
         self.pw1_edit.textChanged.connect(self.completeChanged)
         form.addRow("Password:", self.pw1_edit)
 
         self.pw2_edit = QLineEdit()
         self.pw2_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        attach_password_toggle(self.pw2_edit)
         self.pw2_edit.textChanged.connect(self.completeChanged)
         form.addRow("Confirm password:", self.pw2_edit)
 
@@ -266,7 +322,10 @@ class AccountPage(QWizardPage):
 
         self.timezone_combo = QComboBox()
         self.timezone_combo.addItems(list_timezones())
-        idx = self.timezone_combo.findText("UTC")
+        default_tz = detect_default_timezone()
+        idx = self.timezone_combo.findText(default_tz)
+        if idx < 0:
+            idx = self.timezone_combo.findText("UTC")
         if idx >= 0:
             self.timezone_combo.setCurrentIndex(idx)
         form.addRow("Timezone:", self.timezone_combo)
@@ -275,20 +334,52 @@ class AccountPage(QWizardPage):
         form.addRow("", self.autologin_check)
 
         layout.addLayout(form)
+        self.hint_lbl = QLabel("")
+        self.hint_lbl.setWordWrap(True)
+        self.hint_lbl.setStyleSheet("color: #f9e2af;")
+        layout.addWidget(self.hint_lbl)
+
+        self.caps_lbl = QLabel("")
+        self.caps_lbl.setStyleSheet("color: #f9e2af; font-weight: bold;")
+        layout.addWidget(self.caps_lbl)
+
         self.error_lbl = QLabel("")
         self.error_lbl.setWordWrap(True)
         self.error_lbl.setStyleSheet("color: #f38ba8;")
         layout.addWidget(self.error_lbl)
         layout.addStretch(1)
 
+        self._caps_timer = QTimer(self)
+        self._caps_timer.setInterval(750)
+        self._caps_timer.timeout.connect(self._refresh_caps)
+
+    def initializePage(self):
+        self._caps_timer.start()
+        self._refresh_caps()
+
+    def cleanupPage(self):
+        self._caps_timer.stop()
+
+    def _refresh_caps(self):
+        if self.isVisible() and is_caps_lock_on():
+            self.caps_lbl.setText("Caps Lock is on.")
+        else:
+            self.caps_lbl.setText("")
+
+    def validatePage(self) -> bool:
+        self._caps_timer.stop()
+        return super().validatePage()
+
     def isComplete(self) -> bool:
+        pw1 = self.pw1_edit.text()
         err = validate_account(
             self.username_edit.text().strip(),
             self.hostname_edit.text().strip(),
-            self.pw1_edit.text(),
+            pw1,
             self.pw2_edit.text(),
         )
         self.error_lbl.setText(err)
+        self.hint_lbl.setText("" if err else password_strength_hint(pw1))
         return not err
 
 
@@ -325,10 +416,31 @@ class ConfirmPage(QWizardPage):
         self.sudo_label = QLabel("Live session sudo password (default on live ISO: coustom):")
         self.sudo_edit = QLineEdit()
         self.sudo_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        attach_password_toggle(self.sudo_edit)
         self.sudo_edit.textChanged.connect(self.completeChanged)
+        self.caps_lbl = QLabel("")
+        self.caps_lbl.setStyleSheet("color: #f9e2af; font-weight: bold;")
         if os.geteuid() != 0 and not dry_run:
             layout.addWidget(self.sudo_label)
             layout.addWidget(self.sudo_edit)
+            layout.addWidget(self.caps_lbl)
+
+        self._caps_timer = QTimer(self)
+        self._caps_timer.setInterval(750)
+        self._caps_timer.timeout.connect(self._refresh_caps)
+
+    def _refresh_caps(self):
+        if self.isVisible() and is_caps_lock_on():
+            self.caps_lbl.setText("Caps Lock is on.")
+        else:
+            self.caps_lbl.setText("")
+
+    def cleanupPage(self):
+        self._caps_timer.stop()
+
+    def validatePage(self) -> bool:
+        self._caps_timer.stop()
+        return super().validatePage()
 
         layout.addStretch(1)
 
@@ -351,6 +463,9 @@ class ConfirmPage(QWizardPage):
             if not self.dry_run
             else f"Type {path} below to run dry-run validation:"
         )
+        if os.geteuid() != 0 and not self.dry_run:
+            self._caps_timer.start()
+            self._refresh_caps()
         self.completeChanged.emit()
 
     def isComplete(self) -> bool:
@@ -381,6 +496,7 @@ class InstallPage(QWizardPage):
         self._pw_path: str | None = None
         self._done = False
         self._ok = False
+        self._raw_output = ""
 
         self.setTitle("Installing Coustom OS")
         self.setSubTitle("Please keep this window open until installation finishes.")
@@ -408,9 +524,16 @@ class InstallPage(QWizardPage):
     def initializePage(self):
         self._done = False
         self._ok = False
+        self._raw_output = ""
         self.reboot_btn.hide()
         self.log_view.clear()
         self.progress.setValue(0)
+        self.status_lbl.setStyleSheet(f"color: {settings['taskbar_fg']}; font-weight: normal;")
+        self.status_lbl.setText("Starting…")
+        wiz = self.wizard()
+        if wiz is not None:
+            wiz.button(QWizard.WizardButton.CancelButton).setEnabled(False)
+            wiz.button(QWizard.WizardButton.BackButton).setEnabled(False)
         self.completeChanged.emit()
 
         backend = find_backend()
@@ -467,6 +590,7 @@ class InstallPage(QWizardPage):
         if self._proc is None:
             return
         chunk = bytes(self._proc.readAllStandardOutput()).decode("utf-8", errors="replace")
+        self._raw_output += chunk
         for line in chunk.splitlines():
             if line.startswith("@@PROGRESS "):
                 parts = line.split(" ", 2)
@@ -485,7 +609,12 @@ class InstallPage(QWizardPage):
             if not self.dry_run:
                 self.reboot_btn.show()
         else:
-            self._finish(False, f"Installer exited with code {exit_code}. See log above or /var/log/coustom-install.log.")
+            lower = self._raw_output.lower()
+            if "sorry, try again" in lower or "incorrect password" in lower or "authentication failure" in lower:
+                msg = "Live session sudo password was incorrect (default on live ISO: coustom)."
+            else:
+                msg = f"Installer exited with code {exit_code}. See log above or /var/log/coustom-install.log."
+            self._finish(False, msg)
 
     def _cleanup_pw(self):
         if self._pw_path and os.path.exists(self._pw_path):
@@ -502,6 +631,10 @@ class InstallPage(QWizardPage):
         self.status_lbl.setStyleSheet(f"color: {'#a6e3a1' if ok else '#f38ba8'}; font-weight: bold;")
         if ok:
             self.progress.setValue(100)
+        wiz = self.wizard()
+        if wiz is not None:
+            wiz.button(QWizard.WizardButton.CancelButton).setEnabled(not ok)
+            wiz.button(QWizard.WizardButton.BackButton).setEnabled(not ok)
         self.completeChanged.emit()
 
     def _reboot(self):
@@ -560,29 +693,61 @@ class InstallerWizard(QWizard):
             }}
             QLabel {{
                 color: {settings['taskbar_fg']};
+                background: transparent;
             }}
             QLineEdit, QComboBox, QTableWidget, QTextEdit {{
                 background: {settings['taskbar_hover']};
                 color: {settings['taskbar_fg']};
                 border: 1px solid {settings['taskbar_active']};
                 border-radius: {settings['border_radius']}px;
-                padding: 4px 6px;
+                padding: 5px 8px;
+                selection-background-color: {settings['taskbar_accent']};
+                selection-color: #11111b;
+            }}
+            QLineEdit:focus, QComboBox:focus {{
+                border: 1px solid {settings['taskbar_accent']};
+            }}
+            QTableWidget::item:selected {{
+                background: {settings['taskbar_active']};
+                color: {settings['taskbar_fg']};
             }}
             QHeaderView::section {{
                 background: {settings['taskbar_active']};
                 color: {settings['taskbar_fg']};
                 border: none;
-                padding: 4px;
+                padding: 5px;
+                font-weight: bold;
+            }}
+            QProgressBar {{
+                background: {settings['taskbar_hover']};
+                color: {settings['taskbar_fg']};
+                border: 1px solid {settings['taskbar_active']};
+                border-radius: {settings['border_radius']}px;
+                text-align: center;
+                height: 22px;
+            }}
+            QProgressBar::chunk {{
+                background: {settings['taskbar_accent']};
+                border-radius: {settings['border_radius'] - 1}px;
+            }}
+            QCheckBox {{
+                color: {settings['taskbar_fg']};
+                spacing: 8px;
             }}
             QPushButton {{
                 background: {settings['taskbar_hover']};
                 color: {settings['taskbar_fg']};
                 border: 1px solid {settings['taskbar_active']};
                 border-radius: {settings['border_radius']}px;
-                padding: 6px 14px;
+                padding: 6px 16px;
             }}
             QPushButton:hover {{
                 background: {settings['taskbar_active']};
+            }}
+            QPushButton:disabled {{
+                background: #232436;
+                color: #6c7086;
+                border: 1px solid #2b2d3f;
             }}
         """)
 
