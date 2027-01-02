@@ -7,7 +7,7 @@ set -euo pipefail
 # --- Distro identity ---
 export OS_NAME="CoustomOS"
 export OS_CODENAME="phase1"
-export OS_VERSION="0.1.0"
+export OS_VERSION="0.2.0"
 
 # --- Build environment ---
 export ARCH="amd64"

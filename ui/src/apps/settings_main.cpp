@@ -223,7 +223,7 @@ public:
         }
         sLay->addStretch(1);
 
-        auto* verLbl = new QLabel("Coustom OS 0.1.0");
+        auto* verLbl = new QLabel("Coustom OS 0.2.0");
         verLbl->setObjectName("Muted");
         verLbl->setContentsMargins(8, 0, 0, 0);
         sLay->addWidget(verLbl);

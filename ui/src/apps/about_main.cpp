@@ -57,7 +57,7 @@ public:
         auto* title = new QLabel("Coustom OS");
         title->setStyleSheet("font-size: 28px; font-weight: 700; color: #e8ecf8; letter-spacing: -0.5px;");
         hv->addWidget(title);
-        auto* sub = new QLabel("Version 0.1.0  ·  Midnight Aurora Edition");
+        auto* sub = new QLabel("Version 0.2.0  ·  Midnight Glass (Trixie)");
         sub->setObjectName("Muted");
         hv->addWidget(sub);
         auto* pill = new QLabel("●  Blood 0.0.26  ·  11 native helpers ready");
