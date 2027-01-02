@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Coustom OS — Midnight Glass Desktop">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070910"/>
+      <stop offset="50%" stop-color="#0d1220"/>
+      <stop offset="100%" stop-color="#0a0e19"/>
+    </linearGradient>
+    <radialGradient id="glowCyan" cx="18%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#7dcfff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#7dcfff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowViolet" cx="82%" cy="20%" r="52%">
+      <stop offset="0%" stop-color="#c0a3f9" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#c0a3f9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowMint" cx="55%" cy="92%" r="48%">
+      <stop offset="0%" stop-color="#73daca" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#73daca" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7dcfff" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#c0a3f9" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#73daca" stop-opacity="0.65"/>
+    </linearGradient>
+    <linearGradient id="logoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7dcfff"/>
+      <stop offset="55%" stop-color="#c0a3f9"/>
+      <stop offset="100%" stop-color="#73daca"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1d243b" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#101524" stop-opacity="0.74"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#e8ecf8"/>
+      <stop offset="68%" stop-color="#c7e6ff"/>
+      <stop offset="100%" stop-color="#d7c8ff"/>
+    </linearGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M 36 0 L 0 0 0 36" fill="none" stroke="#8b95b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="320" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#grid)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#glowCyan)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#glowViolet)"/>
+  <rect width="1200" height="320" rx="22" fill="url(#glowMint)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="21.25" fill="none" stroke="url(#rim)" stroke-opacity="0.45" stroke-width="1.5"/>
+
+  <rect x="340" y="22" width="520" height="30" rx="15" fill="url(#glass)" stroke="url(#rim)" stroke-opacity="0.55" stroke-width="1"/>
+  <circle cx="364" cy="37" r="4" fill="#73daca"/>
+  <rect x="378" y="34" width="3" height="6" rx="1.5" fill="#7dcfff" opacity="0.8"/>
+  <rect x="383" y="30" width="3" height="14" rx="1.5" fill="#c0a3f9" opacity="0.9"/>
+  <rect x="388" y="32" width="3" height="10" rx="1.5" fill="#7dcfff" opacity="0.85"/>
+  <text x="615" y="42" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" letter-spacing="1.2" fill="#b4bdd8">MIDNIGHT GLASS  ·  DEBIAN 13 TRIXIE  ·  V0.2.0</text>
+
+  <g transform="translate(600 120)">
+    <polygon points="0,-36 31,-18 31,18 0,36 -31,18 -31,-18" fill="#171d30" fill-opacity="0.85" stroke="url(#logoGrad)" stroke-width="2.4"/>
+    <polygon points="0,-21 18,-10.5 18,10.5 0,21 -18,10.5 -18,-10.5" fill="none" stroke="#7dcfff" stroke-opacity="0.45" stroke-width="1.4"/>
+    <circle cx="0" cy="0" r="6.5" fill="url(#logoGrad)"/>
+  </g>
+
+  <text x="600" y="204" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="52" font-weight="800" letter-spacing="-1.2" fill="url(#titleGrad)">Coustom OS</text>
+  <text x="600" y="234" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="400" letter-spacing="0.2" fill="#9ea8c9">Lean, privacy-first Linux desktop built with C++20/Qt6 and Blood 0.0.26</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="600" text-anchor="middle">
+    <rect x="218" y="260" width="176" height="32" rx="16" fill="url(#glass)" stroke="#7dcfff" stroke-opacity="0.42" stroke-width="1"/>
+    <text x="306" y="280" fill="#7dcfff">15.4s userspace</text>
+
+    <rect x="410" y="260" width="168" height="32" rx="16" fill="url(#glass)" stroke="#73daca" stroke-opacity="0.42" stroke-width="1"/>
+    <text x="494" y="280" fill="#73daca">~239 MB idle</text>
+
+    <rect x="594" y="260" width="184" height="32" rx="16" fill="url(#glass)" stroke="#c0a3f9" stroke-opacity="0.42" stroke-width="1"/>
+    <text x="686" y="280" fill="#c0a3f9">11 Blood tools</text>
+
+    <rect x="794" y="260" width="188" height="32" rx="16" fill="url(#glass)" stroke="#f7768e" stroke-opacity="0.42" stroke-width="1"/>
+    <text x="888" y="280" fill="#f7768e">ML-DSA-65 signed</text>
+  </g>
+</svg>
