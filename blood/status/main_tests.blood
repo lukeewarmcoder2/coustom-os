@@ -72,3 +72,36 @@ test "parses nmcli saved connections" {
     assert conns[1].name == "Office"
     assert !conns[1].active
 }
+
+test "parses and deduplicates nmcli wifi list" {
+    let raw = " :Home\\:5G:52:WPA2\n*:Home\\:5G:78:WPA2\n :Cafe:90:--\n : :40:WPA2\n :Office:66:WPA3\n"
+    let nets = parse_nmcli_wifi_list(raw)
+    assert nets.len() == 3
+    assert nets[0].ssid == "Home:5G"
+    assert nets[0].in_use
+    assert nets[0].signal == 78
+    assert nets[1].ssid == "Cafe"
+    assert nets[1].security == ""
+    assert nets[2].ssid == "Office"
+    assert nets[2].signal == 66
+}
+
+test "collects brightness from MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/sys/class/backlight/intel_backlight")?
+        std.sys.write_text("/sys/class/backlight/intel_backlight/max_brightness", "400\n")?
+        std.sys.write_text("/sys/class/backlight/intel_backlight/brightness", "200\n")?
+        let br = collect_brightness()
+        assert br.available
+        assert br.percent == 50
+        assert br.device == "intel_backlight"
+    }
+}
+
+test "missing backlight returns unavailable" {
+    provide { std.sys.MemFs } {
+        let br = collect_brightness()
+        assert !br.available
+        assert br.percent == 0
+    }
+}

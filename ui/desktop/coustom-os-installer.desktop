@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Install Coustom OS
+GenericName=OS Installer
+Comment=Native glass live-to-disk installer for Coustom OS
+Exec=/usr/local/bin/coustom-installer
+Icon=drive-harddisk
+Terminal=false
+Categories=System;Settings;
+Keywords=install;disk;setup;partition;
+StartupNotify=true

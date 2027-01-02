@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Image Viewer
+GenericName=Image Viewer
+Comment=Fast offline image viewer with zoom, rotate, trash, and set-wallpaper
+Exec=/usr/local/bin/coustom-viewer %f
+Icon=image-x-generic
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/png;image/jpeg;image/webp;image/bmp;image/gif;image/svg+xml;
+StartupNotify=true

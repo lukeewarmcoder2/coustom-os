@@ -1,0 +1,32 @@
+namespace oom
+
+test "detects memory pressure and skips protected processes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc/100")?
+        std.sys.Fs.make_dir_all("/proc/200")?
+        std.sys.write_text("/proc/meminfo", "MemTotal:  1024000 kB\nMemAvailable:  51200 kB\nAnonPages:  460800 kB\nSwapTotal:  512000 kB\nSwapFree:  25600 kB\n")?
+        std.sys.write_text("/proc/100/comm", "coustom-shell\n")?
+        std.sys.write_text("/proc/100/oom_score", "950\n")?
+        std.sys.write_text("/proc/100/status", "Name:\tcoustom-shell\nVmRSS:\t204800 kB\n")?
+        std.sys.write_text("/proc/200/comm", "heavy-tab\n")?
+        std.sys.write_text("/proc/200/oom_score", "800\n")?
+        std.sys.write_text("/proc/200/status", "Name:\theavy-tab\nVmRSS:\t409600 kB\n")?
+
+        let r = evaluate(5, 10.0, 10.0)
+        assert r.pressure
+        assert !r.critical
+        assert r.target_pid == 200
+        assert r.target_comm == "heavy-tab"
+        assert r.victims.len() == 2
+    }
+}
+
+test "healthy memory reports no pressure" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc")?
+        std.sys.write_text("/proc/meminfo", "MemTotal:  1024000 kB\nMemAvailable:  512000 kB\nAnonPages:  256000 kB\nSwapTotal:  0 kB\nSwapFree:  0 kB\n")?
+        let r = evaluate(5, 10.0, 10.0)
+        assert !r.pressure
+        assert !r.critical
+    }
+}

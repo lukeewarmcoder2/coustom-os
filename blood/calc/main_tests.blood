@@ -30,7 +30,29 @@ test "domain and syntax errors" {
     assert !eval("sqrt(-1)").ok
     assert !eval("ln(0)").ok
     assert !eval("log(-5)").ok
+    assert !eval("(-2)^0.5").ok
+    assert !eval("0^-1").ok
+    assert !eval("asin(1.1)").ok
+    assert !eval("acos(-1.1)").ok
+    assert !eval("1.2.3").ok
+    assert !eval("1e").ok
+    assert !eval("171!").ok
+    assert !eval("(-3)!").ok
     assert !eval("foo(1)").ok
     assert !eval("(1 + 2").ok
     assert !eval("1 + 2 )").ok
+}
+
+test "scientific notation exact modulo inverse trig and factorial" {
+    assert close(eval("2.5e3 + 1.5E+2").value, 2650.0)
+    assert close(eval("1e-3 * 1000").value, 1.0)
+    assert close(eval("(1e12 + 3.5) % 7").value, 4.5)
+    assert close(eval("cbrt(-27)").value, -3.0)
+    assert close(eval("floor(-2.3) + ceil(-2.3) + round(2.5)").value, -2.0)
+    assert close(eval("round(4503599627370496)").value, 4503599627370496.0)
+    assert close(eval("atan(1) * 4").value, std.f64.PI)
+    assert close(eval("asin(0.5) + acos(0.5)").value, std.f64.PI * 0.5)
+    assert close(eval("exp(0) + 5!").value, 121.0)
+    assert close(eval("-3!").value, -6.0)
+    assert close(eval("2^3!").value, 64.0)
 }

@@ -1,0 +1,309 @@
+/// `coustom-oom`: pure-Blood earlyoom v1.8 memory-pressure evaluator & victim selector.
+namespace oom
+
+priv const USAGE: str = "usage: coustom-oom [--json] [--limit N] [--mem-pct P] [--swap-pct S] [--kill]\n"
+priv const KILL_TIMEOUT_NS: u64 = 1500000000
+
+@derive(std.Json)
+pub struct Victim {
+    pub pid: u64,
+    pub comm: str,
+    pub oom_score: u64,
+    pub rss_mib: f64,
+    pub protected: bool,
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub user_mem_total_mib: u64,
+    pub mem_avail_mib: u64,
+    pub mem_avail_pct: f64,
+    pub swap_total_mib: u64,
+    pub swap_free_mib: u64,
+    pub swap_free_pct: f64,
+    pub pressure: bool,
+    pub critical: bool,
+    pub target_pid: u64,
+    pub target_comm: str,
+    pub action: str,
+    pub victims: Vec<Victim>,
+}
+
+priv fn slurp(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+priv fn parse_u64_safe(s: str) -> u64 {
+    std.num.parse_u64(s.trim()) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+priv fn parse_f64_safe(s: str, fallback: f64) -> f64 {
+    std.num.parse_f64(s.trim()) catch {
+        std.Malformed { .. } => fallback,
+    }
+}
+
+priv fn slice_from(s: str, start: u64) -> str {
+    if start >= s.len() {
+        return ""
+    }
+    let buf = std.bytes.Bytes.with_capacity(s.len() - start)
+    for i in start..s.len() {
+        buf.push_byte(s.byte(i))
+    }
+    buf.to_str() catch {
+        std.Malformed { .. } => "",
+    }
+}
+
+priv fn first_token(s: str) -> str {
+    let trimmed = s.trim()
+    let end: u64 = 0
+    while end < trimmed.len() {
+        let b = trimmed.byte(end)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            break
+        }
+        end += 1
+    }
+    let buf = std.bytes.Bytes.with_capacity(end)
+    for i in 0..end {
+        buf.push_byte(trimmed.byte(i))
+    }
+    buf.to_str() catch {
+        std.Malformed { .. } => trimmed,
+    }
+}
+
+priv fn parse_mem_kb(text: str, key: str) -> u64 {
+    for line in text.lines() {
+        if line.starts_with(key) {
+            return parse_u64_safe(first_token(slice_from(line, key.len())))
+        }
+    }
+    0
+}
+
+priv fn parse_rss_kb(status_text: str) -> u64 {
+    for line in status_text.lines() {
+        if line.starts_with("VmRSS:") {
+            return parse_u64_safe(first_token(slice_from(line, 6)))
+        }
+    }
+    0
+}
+
+pub fn is_protected(comm: str) -> bool {
+    comm == "systemd" || comm == "init" || comm == "Xorg" || comm == "openbox" ||
+    comm == "picom" || comm == "coustom-shell" || comm == "sshd" ||
+    comm == "dbus-daemon" || comm == "NetworkManager" || comm == "agetty" ||
+    comm == "systemd-journal"
+}
+
+priv fn insert_top_victim(mut list: Vec<Victim>, entry: Victim, limit: u64) {
+    if limit == 0 {
+        return
+    }
+    let n = list.len()
+    let reject = false
+    let append_only = false
+    if n > 0 {
+        if list.get_view(n - 1) is .Some(tail) {
+            let beats = entry.oom_score > tail.oom_score ||
+                (entry.oom_score == tail.oom_score && entry.rss_mib > tail.rss_mib)
+            if !beats {
+                if n >= limit {
+                    reject = true
+                } else {
+                    append_only = true
+                }
+            }
+        }
+    } else {
+        append_only = true
+    }
+    if reject {
+        return
+    }
+    if append_only {
+        list.push(entry.clone())
+        return
+    }
+    let inserted = false
+    let out: Vec<Victim> = []
+    for i in 0..n {
+        let cur = list.get_cloned(i)
+        if cur is .Some(c) {
+            if !inserted && (entry.oom_score > c.oom_score || (entry.oom_score == c.oom_score && entry.rss_mib > c.rss_mib)) {
+                out.push(entry.clone())
+                inserted = true
+            }
+            if out.len() < limit {
+                out.push(c)
+            }
+        }
+    }
+    if !inserted && out.len() < limit {
+        out.push(entry.clone())
+    }
+    list = out
+}
+
+/// Evaluates earlyoom v1.8 thresholds (`MemAvailable / (MemAvailable + AnonPages)`).
+pub fn evaluate(limit: u64, mem_pct_thresh: f64, swap_pct_thresh: f64) -> Report needs { std.sys.Fs } {
+    let meminfo = slurp("/proc/meminfo")
+    let mem_total_kb = parse_mem_kb(meminfo, "MemTotal:")
+    let mem_avail_kb = parse_mem_kb(meminfo, "MemAvailable:")
+    let anon_kb = parse_mem_kb(meminfo, "AnonPages:")
+    let swap_total_kb = parse_mem_kb(meminfo, "SwapTotal:")
+    let swap_free_kb = parse_mem_kb(meminfo, "SwapFree:")
+
+    let user_mem_total_kb = if anon_kb > 0 || mem_avail_kb > 0 { mem_avail_kb + anon_kb } else { mem_total_kb }
+    let mem_avail_pct = if user_mem_total_kb > 0 {
+        100.0 * mem_avail_kb.to_f64() / user_mem_total_kb.to_f64()
+    } else {
+        100.0
+    }
+    let swap_free_pct = if swap_total_kb > 0 {
+        100.0 * swap_free_kb.to_f64() / swap_total_kb.to_f64()
+    } else {
+        0.0
+    }
+
+    let pressure = mem_avail_pct <= mem_pct_thresh && swap_free_pct <= swap_pct_thresh
+    let critical = mem_avail_pct <= (mem_pct_thresh * 0.5) && swap_free_pct <= (swap_pct_thresh * 0.5)
+
+    let victims: Vec<Victim> = []
+    let entries = std.sys.Fs.list("/proc") catch {
+        std.sys.IoError { .. } => [],
+    }
+    for i in 0..entries.len() {
+        let item = entries.get_cloned(i)
+        if item is .Some(de) {
+            let pid = std.num.parse_u64(de.name) catch {
+                std.Malformed { .. } => continue,
+                std.Overflow { .. } => continue,
+            }
+            if pid <= 1 {
+                continue
+            }
+            let comm = slurp("/proc/${de.name}/comm").trim()
+            if comm.is_empty() {
+                continue
+            }
+            let score = parse_u64_safe(slurp("/proc/${de.name}/oom_score"))
+            let rss_kb = parse_rss_kb(slurp("/proc/${de.name}/status"))
+            insert_top_victim(mut victims, Victim {
+                pid: pid,
+                comm: comm.clone(),
+                oom_score: score,
+                rss_mib: rss_kb.to_f64() / 1024.0,
+                protected: is_protected(comm),
+            }, limit)
+        }
+    }
+
+    let target_pid: u64 = 0
+    let target_comm = ""
+    for i in 0..victims.len() {
+        if victims.get_view(i) is .Some(v) {
+            if !v.protected && v.oom_score > 0 {
+                target_pid = v.pid
+                target_comm = v.comm.clone()
+                break
+            }
+        }
+    }
+
+    Report {
+        user_mem_total_mib: user_mem_total_kb / 1024,
+        mem_avail_mib: mem_avail_kb / 1024,
+        mem_avail_pct: mem_avail_pct,
+        swap_total_mib: swap_total_kb / 1024,
+        swap_free_mib: swap_free_kb / 1024,
+        swap_free_pct: swap_free_pct,
+        pressure: pressure,
+        critical: critical,
+        target_pid: target_pid,
+        target_comm: target_comm,
+        action: "none",
+        victims: victims,
+    }
+}
+
+priv fn send_signal(pid: u64, sig: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("kill")
+    std.sys.arg(mut cmd, sig)
+    std.sys.arg(mut cmd, "${pid}")
+    std.sys.timeout(mut cmd, KILL_TIMEOUT_NS)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    if out.timed_out {
+        return false
+    }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args = std.os.args()
+    let json = false
+    let do_kill = false
+    let limit: u64 = 10
+    let mem_pct = 10.0
+    let swap_pct = 10.0
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args.get_cloned(i) ?? ""
+        if a == "--json" {
+            json = true
+            i += 1
+        } else if a == "--kill" {
+            do_kill = true
+            i += 1
+        } else if a == "--limit" && i + 1 < args.len() {
+            limit = parse_u64_safe(args.get_cloned(i + 1) ?? "10")
+            if limit == 0 { limit = 10 }
+            i += 2
+        } else if a == "--mem-pct" && i + 1 < args.len() {
+            mem_pct = parse_f64_safe(args.get_cloned(i + 1) ?? "10", 10.0)
+            i += 2
+        } else if a == "--swap-pct" && i + 1 < args.len() {
+            swap_pct = parse_f64_safe(args.get_cloned(i + 1) ?? "10", 10.0)
+            i += 2
+        } else {
+            std.sys.Stdio.eprintln(USAGE.trim())
+            return 2
+        }
+    }
+
+    let report = evaluate(limit, mem_pct, swap_pct)
+    if do_kill && report.pressure && report.target_pid > 1 {
+        let sig = if report.critical { "-KILL" } else { "-TERM" }
+        if send_signal(report.target_pid, sig) {
+            report.action = sig
+        } else {
+            report.action = "failed"
+        }
+    }
+
+    let p_lbl = if report.pressure { "yes" } else { "no" }
+    let out = if json {
+        "${std.json.encode(report)}\n"
+    } else {
+        "Avail: ${report.mem_avail_mib}/${report.user_mem_total_mib} MiB (${report.mem_avail_pct}%) | Swap free: ${report.swap_free_mib}/${report.swap_total_mib} MiB (${report.swap_free_pct}%) | Pressure: ${p_lbl} | Target: ${report.target_pid} (${report.target_comm}) | Action: ${report.action}\n"
+    }
+
+    try {
+        std.sys.Stdio.write_out(out)?
+        if report.pressure && !do_kill { 10 } else { 0 }
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

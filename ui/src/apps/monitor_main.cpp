@@ -3,6 +3,7 @@
 #include "../icons.hpp"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -270,7 +271,7 @@ public:
     MonitorWindow() {
         blood::BloodClient client;
         const auto cfg = client.loadConfig();
-        setStyleSheet(design::appStyleSheet(cfg.accent));
+        design::applyGlassWindow(this, cfg.accent);
         setWindowTitle("System Monitor — Coustom OS");
         setWindowIcon(icons::monitor(32));
         resize(980, 650);
@@ -304,21 +305,73 @@ public:
         root->addLayout(cards);
 
         auto* ctrl = new QHBoxLayout();
+        ctrl->setSpacing(8);
         auto* procTitle = new QLabel("ACTIVE PROCESSES");
         procTitle->setObjectName("Overline");
         ctrl->addWidget(procTitle);
+
+        auto addStatePill = [this, ctrl](const QString& label, const QString& key) {
+            auto* b = new QPushButton(label);
+            b->setCheckable(true);
+            b->setChecked(key == m_stateFilter);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setStyleSheet(
+                "QPushButton { background: rgba(255,255,255,10); color: #9aa3c2; border: 1px solid rgba(255,255,255,18); border-radius: 8px; padding: 4px 10px; font-size: 11px; font-weight: 600; }"
+                "QPushButton:checked { background: rgba(125,207,255,44); color: #e8ecf8; border-color: rgba(125,207,255,130); }"
+                "QPushButton:hover { background: rgba(125,207,255,26); }");
+            connect(b, &QPushButton::clicked, this, [this, key]() {
+                m_stateFilter = key;
+                for (const auto& [btn, k] : m_statePills) btn->setChecked(k == m_stateFilter);
+                updateTable();
+            });
+            ctrl->addWidget(b);
+            m_statePills.push_back({b, key});
+        };
+        addStatePill("All", "all");
+        addStatePill("Running", "R");
+        addStatePill("Sleeping", "S");
+
         ctrl->addStretch(1);
         m_search = new QLineEdit();
         m_search->setPlaceholderText("Filter processes…");
-        m_search->setFixedWidth(220);
+        m_search->setFixedWidth(200);
         m_search->addAction(icons::search(QColor(design::kFgMuted), 14), QLineEdit::LeadingPosition);
         connect(m_search, &QLineEdit::textChanged, this, [this]() { updateTable(); });
         ctrl->addWidget(m_search);
+
+        m_intervalBox = new QComboBox();
+        m_intervalBox->addItem("1.0s", 1000);
+        m_intervalBox->addItem("1.5s", 1500);
+        m_intervalBox->addItem("3.0s", 3000);
+        m_intervalBox->addItem("5.0s", 5000);
+        m_intervalBox->setCurrentIndex(1);
+        m_intervalBox->setFixedWidth(74);
+        connect(m_intervalBox, &QComboBox::currentIndexChanged, this, [this]() {
+            if (m_timer) m_timer->setInterval(m_intervalBox->currentData().toInt());
+        });
+        ctrl->addWidget(m_intervalBox);
+
+        m_pauseBtn = new QPushButton("Pause");
+        m_pauseBtn->setCheckable(true);
+        m_pauseBtn->setCursor(Qt::PointingHandCursor);
+        connect(m_pauseBtn, &QPushButton::toggled, this, [this](bool paused) {
+            m_paused = paused;
+            m_pauseBtn->setText(paused ? "Resume" : "Pause");
+            if (!paused) sample();
+        });
+        ctrl->addWidget(m_pauseBtn);
+
         auto* killBtn = new QPushButton("End Task");
         killBtn->setObjectName("Danger");
         killBtn->setCursor(Qt::PointingHandCursor);
-        connect(killBtn, &QPushButton::clicked, this, [this]() { killSelected(); });
+        connect(killBtn, &QPushButton::clicked, this, [this]() { killSelected(SIGTERM); });
         ctrl->addWidget(killBtn);
+
+        auto* forceBtn = new QPushButton("Force Kill");
+        forceBtn->setCursor(Qt::PointingHandCursor);
+        forceBtn->setToolTip("Send SIGKILL immediately");
+        connect(forceBtn, &QPushButton::clicked, this, [this]() { killSelected(SIGKILL); });
+        ctrl->addWidget(forceBtn);
         root->addLayout(ctrl);
 
         m_table = new QTableWidget(0, 5);
@@ -329,9 +382,24 @@ public:
         m_table->setAlternatingRowColors(true);
         m_table->verticalHeader()->hide();
         m_table->setShowGrid(false);
-        m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        auto* hdr = m_table->horizontalHeader();
+        hdr->setSectionResizeMode(1, QHeaderView::Stretch);
+        hdr->setSectionsClickable(true);
+        hdr->setSortIndicatorShown(true);
+        hdr->setSortIndicator(m_sortCol, Qt::DescendingOrder);
+        connect(hdr, &QHeaderView::sectionClicked, this, [this](int col) {
+            if (m_sortCol == col) {
+                m_sortAsc = !m_sortAsc;
+            } else {
+                m_sortCol = col;
+                m_sortAsc = (col <= 2);
+            }
+            m_table->horizontalHeader()->setSortIndicator(
+                m_sortCol, m_sortAsc ? Qt::AscendingOrder : Qt::DescendingOrder);
+            updateTable();
+        });
         m_table->setColumnWidth(0, 74);
-        m_table->setColumnWidth(2, 82);
+        m_table->setColumnWidth(2, 86);
         m_table->setColumnWidth(3, 82);
         m_table->setColumnWidth(4, 150);
         m_table->setItemDelegateForColumn(2, new StatePillDelegate(m_table));
@@ -343,10 +411,12 @@ public:
         // Second immediate sample after 150ms so sparkline starts alive right away!
         QTimer::singleShot(150, this, [this]() { sample(); });
 
-        auto* timer = new QTimer(this);
-        timer->setInterval(1500);
-        connect(timer, &QTimer::timeout, this, [this]() { sample(); });
-        timer->start();
+        m_timer = new QTimer(this);
+        m_timer->setInterval(1500);
+        connect(m_timer, &QTimer::timeout, this, [this]() {
+            if (!m_paused) sample();
+        });
+        m_timer->start();
     }
 
 private:
@@ -426,10 +496,24 @@ private:
         const QString q = m_search->text().trimmed().toLower();
         QVector<ProcRow> shown;
         for (const auto& r : m_procs) {
+            if (m_stateFilter == "R" && !r.state.startsWith('R')) continue;
+            if (m_stateFilter == "S" && r.state.startsWith('R')) continue;
             if (!q.isEmpty() && !r.name.toLower().contains(q) && !QString::number(r.pid).contains(q)) continue;
             shown.push_back(r);
-            if (shown.size() >= 60) break;
         }
+        std::sort(shown.begin(), shown.end(), [this](const ProcRow& a, const ProcRow& b) {
+            int cmp = 0;
+            switch (m_sortCol) {
+                case 0: cmp = (a.pid < b.pid) ? -1 : (a.pid > b.pid ? 1 : 0); break;
+                case 1: cmp = a.name.compare(b.name, Qt::CaseInsensitive); break;
+                case 2: cmp = a.state.compare(b.state, Qt::CaseInsensitive); break;
+                case 3: cmp = (a.cpuPct < b.cpuPct) ? -1 : (a.cpuPct > b.cpuPct ? 1 : 0); break;
+                default: cmp = (a.memMib < b.memMib) ? -1 : (a.memMib > b.memMib ? 1 : 0); break;
+            }
+            if (cmp == 0) cmp = (a.pid < b.pid) ? -1 : (a.pid > b.pid ? 1 : 0);
+            return m_sortAsc ? (cmp < 0) : (cmp > 0);
+        });
+        if (shown.size() > 60) shown.resize(60);
         m_table->setRowCount(static_cast<int>(shown.size()));
         for (int i = 0; i < shown.size(); ++i) {
             const auto& r = shown[i];
@@ -452,21 +536,33 @@ private:
         }
     }
 
-    void killSelected() {
+    void killSelected(int sig) {
         const int row = m_table->currentRow();
         if (row < 0) return;
         const int pid = m_table->item(row, 0)->text().toInt();
         const QString name = m_table->item(row, 1)->text();
         if (pid <= 1) return;
-        if (QMessageBox::question(this, "End Task", QStringLiteral("Send SIGTERM to %1 (PID %2)?").arg(name).arg(pid),
+        const bool force = (sig == SIGKILL);
+        const QString prompt = force
+            ? QStringLiteral("Force kill %1 (PID %2) with SIGKILL?\nUnsaved data will be lost.").arg(name).arg(pid)
+            : QStringLiteral("Send SIGTERM to %1 (PID %2)?").arg(name).arg(pid);
+        if (QMessageBox::question(this, force ? "Force Kill" : "End Task", prompt,
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
-        if (::kill(pid, SIGTERM) != 0) QMessageBox::warning(this, "End Task", "Could not terminate process.");
+        if (::kill(pid, sig) != 0) QMessageBox::warning(this, "Process Signal", "Could not signal process.");
     }
 
     CpuSample m_prevCpu;
     QHash<int, quint64> m_prevProcTicks;
     QVector<ProcRow> m_procs;
+    QVector<QPair<QPushButton*, QString>> m_statePills;
     double m_maxRam = 1.0;
+    int m_sortCol = 4;
+    bool m_sortAsc = false;
+    bool m_paused = false;
+    QString m_stateFilter = "all";
+    QTimer* m_timer = nullptr;
+    QComboBox* m_intervalBox = nullptr;
+    QPushButton* m_pauseBtn = nullptr;
     CockpitCard* m_cpuCard = nullptr;
     CockpitCard* m_memCard = nullptr;
     CockpitCard* m_loadCard = nullptr;

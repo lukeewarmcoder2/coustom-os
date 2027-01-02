@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Windows App Runner
+Comment=Run .exe and .msi files transparently in an isolated 64-bit Wine prefix
+Exec=/usr/local/bin/coustom-run-exe %f
+Icon=application-x-executable
+Terminal=false
+NoDisplay=true
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msi;
+StartupNotify=true

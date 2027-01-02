@@ -85,6 +85,7 @@ public:
 
 signals:
     void notificationClosed(quint32 id, quint32 reason);
+    void notificationArrived(const QString& summary);
 
 private:
     void showPayload(const NotificationPayload& payload);

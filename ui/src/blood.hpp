@@ -43,10 +43,25 @@ struct BatteryStatus {
     QString status;
 };
 
+struct BrightnessStatus {
+    bool available = false;
+    int percent = 0;
+    QString device;
+    QString detail;
+};
+
+struct WifiNetwork {
+    QString ssid;
+    int signal = 0;
+    QString security;
+    bool inUse = false;
+};
+
 struct StatusSnapshot {
     VolumeStatus volume;
     NetworkStatus network;
     BatteryStatus battery;
+    BrightnessStatus brightness;
 };
 
 struct SysInfo {
@@ -79,7 +94,11 @@ public:
     void refreshSysInfo();
     void setVolume(int percent, const QString& control = "Master");
     void toggleMute(const QString& control = "Master");
+    void setBrightness(int percent);
     void setWifiEnabled(bool enabled);
+    void scanWifi();
+    void connectWifi(const QString& ssid, const QString& password = {});
+    void disconnectConnection(const QString& name);
 
     ConfigData loadConfig() const;
     void setConfigValue(const QString& key, const QString& value);
@@ -90,7 +109,10 @@ signals:
     void appsLoaded(const QVector<coustom::blood::AppEntry>& apps);
     void sysInfoUpdated(const coustom::blood::SysInfo& info);
     void volumeChanged(const coustom::blood::VolumeStatus& volume);
+    void brightnessChanged(const coustom::blood::BrightnessStatus& brightness);
     void networkChanged(const coustom::blood::NetworkStatus& network);
+    void wifiListLoaded(const QVector<coustom::blood::WifiNetwork>& networks);
+    void wifiActionFinished(bool ok, const QString& message);
 
 private:
     static QString findBinary(const QString& name);
@@ -99,6 +121,7 @@ private:
 
     bool m_statusBusy = false;
     bool m_appsBusy = false;
+    bool m_wifiScanBusy = false;
 };
 
 }  // namespace coustom::blood

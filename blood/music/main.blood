@@ -1,0 +1,347 @@
+/// `coustom-music-index`: offline recursive audio scanner and .lrc lyric parser as JSON.
+namespace music
+
+priv const USAGE: str = "usage: coustom-music-index [scan DIR... | lrc FILE] [--json]\n"
+priv const MAX_DEPTH: u64 = 12
+
+@derive(std.Json)
+pub struct TrackRow {
+    pub path: str,
+    pub title: str,
+    pub artist: str,
+    pub folder: str,
+}
+
+@derive(std.Json)
+pub struct LyricRow {
+    pub time_ms: u64,
+    pub text: str,
+}
+
+priv fn ascii_lower(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65 && b <= 90 { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => text.clone(),
+    }
+}
+
+priv fn slice_str(text: str, start: u64, end_excl: u64) -> str {
+    if start >= end_excl || start >= text.len() {
+        return ""
+    }
+    let hi = if end_excl > text.len() { text.len() } else { end_excl }
+    let buf = std.bytes.Bytes.with_capacity(hi - start)
+    for i in start..hi {
+        buf.push_byte(text.byte(i))
+    }
+    buf.to_str() catch {
+        std.Malformed { .. } => "",
+    }
+}
+
+priv fn stem_and_ext(name: str) -> (str, str) {
+    let dot: u64 = 0
+    let found = false
+    for i in 0..name.len() {
+        if name.byte(i) == 46 {
+            dot = i
+            found = true
+        }
+    }
+    if !found || dot == 0 || dot + 1 >= name.len() {
+        return (name.clone(), "")
+    }
+    (slice_str(name, 0, dot), ascii_lower(slice_str(name, dot + 1, name.len())))
+}
+
+priv fn is_audio_ext(ext: str) -> bool {
+    ext == "mp3" || ext == "flac" || ext == "ogg" || ext == "opus" ||
+    ext == "wav" || ext == "m4a" || ext == "aac" || ext == "wma" ||
+    ext == "aiff" || ext == "wv" || ext == "ape"
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == 32 || b == 9
+}
+
+priv fn strip_track_prefix(stem: str) -> str {
+    let n = stem.len()
+    let i: u64 = 0
+    while i < n && i < 3 && is_digit(stem.byte(i)) {
+        i += 1
+    }
+    if i == 0 || i >= n {
+        return stem.clone()
+    }
+    let j = i
+    while j < n && is_space(stem.byte(j)) {
+        j += 1
+    }
+    if j >= n {
+        return stem.clone()
+    }
+    let sep = stem.byte(j)
+    // '-', '.', '_', ')'
+    if sep != 45 && sep != 46 && sep != 95 && sep != 41 {
+        return stem.clone()
+    }
+    j += 1
+    while j < n && is_space(stem.byte(j)) {
+        j += 1
+    }
+    if j >= n {
+        return stem.clone()
+    }
+    slice_str(stem, j, n)
+}
+
+priv fn find_artist_sep(s: str) -> Option<u64> {
+    if s.len() < 5 {
+        return .None
+    }
+    for i in 1..(s.len() - 3) {
+        if s.byte(i) == 32 && s.byte(i + 1) == 45 && s.byte(i + 2) == 32 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn build_track(full_path: str, file_name: str, folder: str) -> TrackRow {
+    let (raw_stem, _ext) = stem_and_ext(file_name)
+    let stem = strip_track_prefix(raw_stem).trim()
+    if find_artist_sep(stem) is .Some(pos) {
+        let artist = slice_str(stem, 0, pos).trim()
+        let title = slice_str(stem, pos + 3, stem.len()).trim()
+        if !artist.is_empty() && !title.is_empty() {
+            return TrackRow {
+                path: full_path.clone(),
+                title: title,
+                artist: artist,
+                folder: folder.clone(),
+            }
+        }
+    }
+    TrackRow {
+        path: full_path.clone(),
+        title: if stem.is_empty() { file_name.clone() } else { stem },
+        artist: folder.clone(),
+        folder: folder.clone(),
+    }
+}
+
+priv fn basename(path: str) -> str {
+    let last: u64 = 0
+    let found = false
+    for i in 0..path.len() {
+        if path.byte(i) == 47 {
+            last = i
+            found = true
+        }
+    }
+    if !found {
+        return path.clone()
+    }
+    let tail = slice_str(path, last + 1, path.len())
+    if tail.is_empty() { "/" } else { tail }
+}
+
+priv fn scan_dir_rec(dir: str, folder: str, depth: u64, mut seen: Set<str>, mut out: Vec<TrackRow>) needs { std.sys.Fs } {
+    if depth > MAX_DEPTH {
+        return
+    }
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => return,
+    }
+    for i in 0..entries.len() {
+        let item = entries.get_cloned(i)
+        if item is .Some(de) {
+            if de.name == "." || de.name == ".." {
+                continue
+            }
+            let full = std.path.join(dir, de.name)
+            if de.kind is .Dir {
+                scan_dir_rec(full, de.name.clone(), depth + 1, mut seen, mut out)
+            } else {
+                let (_stem, ext) = stem_and_ext(de.name)
+                if is_audio_ext(ext) && seen.insert(full.clone()) {
+                    out.push(build_track(full, de.name, folder))
+                }
+            }
+        }
+    }
+}
+
+pub fn scan_dirs(dirs: [str]) -> Vec<TrackRow> needs { std.sys.Fs } {
+    let seen: Set<str> = Set.new()
+    let out: Vec<TrackRow> = []
+    for d in dirs {
+        scan_dir_rec(d, basename(d), 0, mut seen, mut out)
+    }
+    out.sort_by_key { t => "${ascii_lower(t.artist)}\n${ascii_lower(t.title)}\n${t.path}" }
+    out
+}
+
+priv fn pad10(v: u64) -> str {
+    let s = "${v}"
+    if s.len() >= 10 {
+        return s
+    }
+    let out = ""
+    let need = 10 - s.len()
+    for _i in 0..need {
+        out.push("0")
+    }
+    out.push(s)
+    out
+}
+
+priv struct ParsedTag {
+    time_ms: u64,
+    next_pos: u64,
+}
+
+/// Parses one `[mm:ss]`, `[mm:ss.xx]`, or `[mm:ss.xxx]` tag starting at `pos`.
+priv fn parse_lrc_tag(line: str, pos: u64) -> Option<ParsedTag> {
+    let n = line.len()
+    if pos >= n || line.byte(pos) != 91 {
+        return .None
+    }
+    let i = pos + 1
+    let mins: u64 = 0
+    let m_digits: u64 = 0
+    while i < n && m_digits < 3 && is_digit(line.byte(i)) {
+        mins = mins * 10 + (line.byte(i) - 48).to_u64()
+        m_digits += 1
+        i += 1
+    }
+    if m_digits == 0 || i >= n || line.byte(i) != 58 {
+        return .None
+    }
+    i += 1
+    let secs: u64 = 0
+    let s_digits: u64 = 0
+    while i < n && s_digits < 2 && is_digit(line.byte(i)) {
+        secs = secs * 10 + (line.byte(i) - 48).to_u64()
+        s_digits += 1
+        i += 1
+    }
+    if s_digits != 2 {
+        return .None
+    }
+    let frac_ms: u64 = 0
+    if i < n && (line.byte(i) == 46 || line.byte(i) == 58) {
+        i += 1
+        let f_digits: u64 = 0
+        let f_val: u64 = 0
+        while i < n && f_digits < 3 && is_digit(line.byte(i)) {
+            f_val = f_val * 10 + (line.byte(i) - 48).to_u64()
+            f_digits += 1
+            i += 1
+        }
+        if f_digits == 1 { frac_ms = f_val * 100 }
+        else if f_digits == 2 { frac_ms = f_val * 10 }
+        else if f_digits == 3 { frac_ms = f_val }
+    }
+    if i >= n || line.byte(i) != 93 {
+        return .None
+    }
+    .Some(ParsedTag { time_ms: mins * 60000 + secs * 1000 + frac_ms, next_pos: i + 1 })
+}
+
+pub fn parse_lrc(content: str) -> Vec<LyricRow> {
+    let rows: Vec<LyricRow> = []
+    for raw in content.lines() {
+        let line = raw.trim()
+        if line.is_empty() {
+            continue
+        }
+        let times: Vec<u64> = []
+        let pos: u64 = 0
+        while pos < line.len() {
+            if parse_lrc_tag(line, pos) is .Some(tag) {
+                times.push(tag.time_ms)
+                pos = tag.next_pos
+            } else {
+                break
+            }
+        }
+        if times.is_empty() {
+            continue
+        }
+        let text = slice_str(line, pos, line.len()).trim()
+        let shown = if text.is_empty() { "♪" } else { text }
+        for ms in times {
+            rows.push(LyricRow {
+                time_ms: ms,
+                text: shown.clone(),
+            })
+        }
+    }
+    rows.sort_by_key { r => pad10(r.time_ms) }
+    rows
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let pos: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args.get_cloned(i) ?? ""
+        if a == "--json" {
+            i += 1
+        } else {
+            pos.push(a)
+            i += 1
+        }
+    }
+
+    let cmd = pos.get_cloned(0) ?? ""
+    if cmd == "scan" && pos.len() >= 2 {
+        let dirs: Vec<str> = []
+        for idx in 1..pos.len() {
+            let d = pos.get_cloned(idx) ?? ""
+            if !d.is_empty() {
+                dirs.push(d)
+            }
+        }
+        let tracks = scan_dirs(dirs)
+        return try {
+            std.sys.Stdio.write_out("${std.json.encode(tracks)}\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+    if cmd == "lrc" && pos.len() == 2 {
+        let path = pos.get_cloned(1) ?? ""
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln(kind.message())
+                return 1
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("Invalid UTF-8 in LRC file")
+                return 1
+            },
+        }
+        let rows = parse_lrc(text)
+        return try {
+            std.sys.Stdio.write_out("${std.json.encode(rows)}\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+
+    std.sys.Stdio.eprintln(USAGE.trim())
+    2
+}

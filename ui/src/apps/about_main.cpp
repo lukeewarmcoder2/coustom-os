@@ -36,7 +36,7 @@ class AboutWindow : public QWidget {
 public:
     AboutWindow() {
         const auto cfg = m_blood.loadConfig();
-        setStyleSheet(design::appStyleSheet(cfg.accent));
+        design::applyGlassWindow(this, cfg.accent);
         setWindowTitle("About Coustom OS");
         setWindowIcon(icons::sysinfo(32));
         setFixedSize(560, 480);
@@ -60,7 +60,7 @@ public:
         auto* sub = new QLabel("Version 0.1.0  ·  Midnight Aurora Edition");
         sub->setObjectName("Muted");
         hv->addWidget(sub);
-        auto* pill = new QLabel("●  Blood 0.0.26  ·  9 native helpers ready");
+        auto* pill = new QLabel("●  Blood 0.0.26  ·  11 native helpers ready");
         pill->setStyleSheet("color: #73daca; font-size: 11px; font-weight: 600; background: rgba(115,218,202,26);"
                             "border: 1px solid rgba(115,218,202,75); border-radius: 10px; padding: 3px 10px;");
         pill->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
@@ -104,7 +104,7 @@ public:
             if (ptr) *ptr = vl;
         };
 
-        addRow("BASE SYSTEM", "Debian Bookworm (amd64)", false);
+        addRow("BASE SYSTEM", "Debian Trixie (amd64)", false);
         addRow("KERNEL", QSysInfo::kernelVersion(), false, &m_kernelLbl);
         addRow("PROCESSOR", QStringLiteral("%1 thread(s)").arg(qMax(1L, sysconf(_SC_NPROCESSORS_ONLN))), false, &m_cpuLbl);
         addRow("MEMORY", QStringLiteral("%1 / %2 MiB").arg(used).arg(total), false, &m_memLbl);

@@ -17,7 +17,7 @@ struct Palette {
     QString borderFocus = "#7dcfff";   // Garuda cyan
     QString fg          = "#e4e8f7";   // Crisp moonlight white
     QString fgMuted     = "#9aa3c2";
-    QString fgDim       = "#667091";
+    QString fgDim       = "#7d87a5";   // WCAG AA >= 4.52:1 on L3 #1a2035
     QString accent      = "#7dcfff";   // Electric cyan
     QString accentAlt   = "#bb9af7";   // Soft Garuda violet
     QString accentBlue  = "#7aa2f7";   // macOS-like calm blue

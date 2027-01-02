@@ -1,11 +1,16 @@
 #include "blood.hpp"
 
 #include <QDir>
+#include <QFile>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QProcess>
 #include <QStandardPaths>
+#include <algorithm>
 #include <functional>
 
 namespace coustom::blood {
@@ -44,12 +49,89 @@ BatteryStatus parseBattery(const QJsonObject& obj) {
     return b;
 }
 
+BrightnessStatus parseBrightness(const QJsonObject& obj) {
+    BrightnessStatus br;
+    br.available = obj.value("available").toBool(false);
+    br.percent = qBound(0, obj.value("percent").toInt(0), 100);
+    br.device = obj.value("device").toString();
+    br.detail = obj.value("detail").toString();
+    return br;
+}
+
+QStringList splitNmcliTerse(const QString& line) {
+    QStringList fields;
+    QString buf;
+    bool escaped = false;
+    for (QChar ch : line) {
+        if (escaped) {
+            buf.append(ch);
+            escaped = false;
+        } else if (ch == '\\') {
+            escaped = true;
+        } else if (ch == ':') {
+            fields.push_back(buf);
+            buf.clear();
+        } else {
+            buf.append(ch);
+        }
+    }
+    if (escaped) buf.append('\\');
+    fields.push_back(buf);
+    return fields;
+}
+
+QVector<WifiNetwork> parseWifiListJson(const QByteArray& out) {
+    QVector<WifiNetwork> list;
+    const QJsonDocument doc = QJsonDocument::fromJson(out);
+    if (!doc.isArray()) return list;
+    const QJsonArray arr = doc.array();
+    list.reserve(arr.size());
+    for (const QJsonValue& val : arr) {
+        const QJsonObject o = val.toObject();
+        WifiNetwork n;
+        n.ssid = o.value("ssid").toString();
+        n.signal = qBound(0, o.value("signal").toInt(0), 100);
+        n.security = o.value("security").toString();
+        n.inUse = o.value("in_use").toBool(false);
+        if (!n.ssid.isEmpty()) list.push_back(std::move(n));
+    }
+    return list;
+}
+
+BrightnessStatus readBacklightSysfs() {
+    BrightnessStatus br;
+    QDir dir("/sys/class/backlight");
+    const QStringList devs = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString& dev : devs) {
+        QFile maxF(dir.filePath(dev + "/max_brightness"));
+        QFile curF(dir.filePath(dev + "/brightness"));
+        if (!maxF.open(QIODevice::ReadOnly) || !curF.open(QIODevice::ReadOnly)) continue;
+        bool okMax = false, okCur = false;
+        const int maxVal = QString::fromUtf8(maxF.readAll()).trimmed().toInt(&okMax);
+        const int curVal = QString::fromUtf8(curF.readAll()).trimmed().toInt(&okCur);
+        if (!okMax || !okCur || maxVal <= 0) continue;
+        br.available = true;
+        br.device = dev;
+        br.percent = qBound(0, qRound(100.0 * curVal / maxVal), 100);
+        return br;
+    }
+    br.detail = QStringLiteral("No backlight device");
+    return br;
+}
+
 }  // namespace
 
 BloodClient::BloodClient(QObject* parent) : QObject(parent) {}
 
 QString BloodClient::findBinary(const QString& name) {
-    return QStandardPaths::findExecutable(name);
+    static QMutex mu;
+    static QHash<QString, QString> cache;
+    QMutexLocker lock(&mu);
+    const auto it = cache.constFind(name);
+    if (it != cache.constEnd()) return it.value();
+    const QString path = QStandardPaths::findExecutable(name);
+    cache.insert(name, path);
+    return path;
 }
 
 QString BloodClient::configPath() const {
@@ -95,6 +177,11 @@ void BloodClient::refreshStatus() {
                 snap.volume = parseVolume(root.value("volume").toObject());
                 snap.network = parseNetwork(root.value("network").toObject());
                 snap.battery = parseBattery(root.value("battery").toObject());
+                if (root.contains("brightness")) {
+                    snap.brightness = parseBrightness(root.value("brightness").toObject());
+                } else {
+                    snap.brightness = readBacklightSysfs();
+                }
                 emit statusUpdated(snap);
             });
     connect(proc, &QProcess::errorOccurred, this, [this, proc]() {
@@ -180,6 +267,53 @@ void BloodClient::toggleMute(const QString& control) {
             });
 }
 
+void BloodClient::setBrightness(int percent) {
+    const int clamped = qBound(1, percent, 100);
+    const QString exe = findBinary("coustom-status");
+    if (!exe.isEmpty()) {
+        runJson("coustom-status",
+                {"brightness-set", QString::number(clamped), "--json"},
+                [this](const QByteArray& out) {
+                    const QJsonDocument doc = QJsonDocument::fromJson(out);
+                    if (doc.isObject()) emit brightnessChanged(parseBrightness(doc.object()));
+                });
+        return;
+    }
+
+    BrightnessStatus br = readBacklightSysfs();
+    if (!br.available) {
+        emit brightnessChanged(br);
+        return;
+    }
+    const QString base = "/sys/class/backlight/" + br.device;
+    QFile maxF(base + "/max_brightness");
+    QFile curF(base + "/brightness");
+    if (maxF.open(QIODevice::ReadOnly)) {
+        const int maxVal = QString::fromUtf8(maxF.readAll()).trimmed().toInt();
+        const int target = qBound(1, qRound(maxVal * clamped / 100.0), qMax(1, maxVal));
+        if (curF.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            curF.write(QByteArray::number(target) + "\n");
+            curF.close();
+            emit brightnessChanged(readBacklightSysfs());
+            return;
+        }
+    }
+    const QString bctl = findBinary("brightnessctl");
+    if (!bctl.isEmpty()) {
+        auto* proc = new QProcess(this);
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this, [this, proc](int, QProcess::ExitStatus) {
+                    proc->deleteLater();
+                    emit brightnessChanged(readBacklightSysfs());
+                });
+        connect(proc, &QProcess::errorOccurred, proc, &QProcess::deleteLater);
+        proc->start(bctl, {"set", QStringLiteral("%1%").arg(clamped)});
+        return;
+    }
+    br.detail = QStringLiteral("No write access to backlight");
+    emit brightnessChanged(br);
+}
+
 void BloodClient::setWifiEnabled(bool enabled) {
     runJson("coustom-status",
             {"wifi", enabled ? "on" : "off", "--json"},
@@ -187,6 +321,148 @@ void BloodClient::setWifiEnabled(bool enabled) {
                 const QJsonDocument doc = QJsonDocument::fromJson(out);
                 if (doc.isObject()) emit networkChanged(parseNetwork(doc.object()));
             });
+}
+
+void BloodClient::scanWifi() {
+    if (m_wifiScanBusy) return;
+    const QString exe = findBinary("coustom-status");
+    if (!exe.isEmpty()) {
+        m_wifiScanBusy = true;
+        auto* proc = new QProcess(this);
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this, [this, proc](int code, QProcess::ExitStatus status) {
+                    m_wifiScanBusy = false;
+                    const QByteArray out = proc->readAllStandardOutput();
+                    proc->deleteLater();
+                    if (status == QProcess::NormalExit && code == 0) {
+                        emit wifiListLoaded(parseWifiListJson(out));
+                    } else {
+                        emit wifiListLoaded({});
+                    }
+                });
+        connect(proc, &QProcess::errorOccurred, this, [this, proc]() {
+            m_wifiScanBusy = false;
+            proc->deleteLater();
+            emit wifiListLoaded({});
+        });
+        proc->start(exe, {"wifi-list", "--json"});
+        return;
+    }
+
+    const QString nm = findBinary("nmcli");
+    if (nm.isEmpty()) {
+        emit wifiListLoaded({});
+        return;
+    }
+    m_wifiScanBusy = true;
+    auto* proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, proc](int code, QProcess::ExitStatus status) {
+                m_wifiScanBusy = false;
+                const QString out = QString::fromUtf8(proc->readAllStandardOutput());
+                proc->deleteLater();
+                QHash<QString, WifiNetwork> best;
+                if (status == QProcess::NormalExit && code == 0) {
+                    for (const QString& raw : out.split('\n', Qt::SkipEmptyParts)) {
+                        const QStringList p = splitNmcliTerse(raw.trimmed());
+                        if (p.size() < 4) continue;
+                        const QString ssid = p[1].trimmed();
+                        if (ssid.isEmpty()) continue;
+                        WifiNetwork n;
+                        n.inUse = p[0].trimmed() == "*";
+                        n.ssid = ssid;
+                        n.signal = qBound(0, p[2].trimmed().toInt(), 100);
+                        const QString sec = p[3].trimmed();
+                        n.security = (sec == "--") ? QString() : sec;
+                        auto it = best.find(ssid);
+                        if (it == best.end() || (n.inUse && !it->inUse) ||
+                            (n.inUse == it->inUse && n.signal > it->signal)) {
+                            best.insert(ssid, n);
+                        }
+                    }
+                }
+                QVector<WifiNetwork> list = best.values().toVector();
+                std::sort(list.begin(), list.end(), [](const WifiNetwork& a, const WifiNetwork& b) {
+                    if (a.inUse != b.inUse) return a.inUse;
+                    if (a.signal != b.signal) return a.signal > b.signal;
+                    return a.ssid.compare(b.ssid, Qt::CaseInsensitive) < 0;
+                });
+                emit wifiListLoaded(list);
+            });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc]() {
+        m_wifiScanBusy = false;
+        proc->deleteLater();
+        emit wifiListLoaded({});
+    });
+    proc->start(nm, {"-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"});
+}
+
+void BloodClient::connectWifi(const QString& ssid, const QString& password) {
+    const QString exe = findBinary("coustom-status");
+    const QString prog = !exe.isEmpty() ? exe : findBinary("nmcli");
+    if (prog.isEmpty()) {
+        emit wifiActionFinished(false, QStringLiteral("nmcli not installed"));
+        return;
+    }
+    QStringList args;
+    if (!exe.isEmpty()) {
+        args << "wifi-connect" << ssid;
+        if (!password.isEmpty()) args << "--password" << password;
+        args << "--json";
+    } else {
+        args << "device" << "wifi" << "connect" << ssid;
+        if (!password.isEmpty()) args << "password" << password;
+    }
+
+    auto* proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, proc, ssid, usedBlood = !exe.isEmpty()](int code, QProcess::ExitStatus status) {
+                const QByteArray out = proc->readAllStandardOutput();
+                const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+                proc->deleteLater();
+                const bool ok = (status == QProcess::NormalExit && code == 0);
+                if (ok && usedBlood) {
+                    const QJsonDocument doc = QJsonDocument::fromJson(out);
+                    if (doc.isObject()) emit networkChanged(parseNetwork(doc.object()));
+                } else if (ok) {
+                    refreshStatus();
+                }
+                emit wifiActionFinished(ok, ok ? QStringLiteral("Connected to %1").arg(ssid)
+                                               : (err.isEmpty() ? QStringLiteral("Connection failed") : err));
+            });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc]() {
+        proc->deleteLater();
+        emit wifiActionFinished(false, QStringLiteral("Failed to start network helper"));
+    });
+    proc->start(prog, args);
+}
+
+void BloodClient::disconnectConnection(const QString& name) {
+    const QString exe = findBinary("coustom-status");
+    const QString prog = !exe.isEmpty() ? exe : findBinary("nmcli");
+    if (prog.isEmpty()) {
+        emit wifiActionFinished(false, QStringLiteral("nmcli not installed"));
+        return;
+    }
+    QStringList args;
+    if (!exe.isEmpty()) args << "disconnect" << name;
+    else args << "connection" << "down" << name;
+
+    auto* proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, proc, name](int code, QProcess::ExitStatus status) {
+                const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+                proc->deleteLater();
+                const bool ok = (status == QProcess::NormalExit && code == 0);
+                if (ok) refreshStatus();
+                emit wifiActionFinished(ok, ok ? QStringLiteral("Disconnected %1").arg(name)
+                                               : (err.isEmpty() ? QStringLiteral("Disconnect failed") : err));
+            });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc]() {
+        proc->deleteLater();
+        emit wifiActionFinished(false, QStringLiteral("Failed to disconnect"));
+    });
+    proc->start(prog, args);
 }
 
 ConfigData BloodClient::loadConfig() const {

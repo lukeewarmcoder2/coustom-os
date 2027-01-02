@@ -202,7 +202,7 @@ public:
     CalcWindow() {
         blood::BloodClient client;
         const auto cfg = client.loadConfig();
-        setStyleSheet(design::appStyleSheet(cfg.accent));
+        design::applyGlassWindow(this, cfg.accent);
         setWindowTitle("Calculator — Coustom OS");
         setWindowIcon(icons::calculator(32));
         // Golden Ratio split: 356 / 220 = 1.618 (phi)

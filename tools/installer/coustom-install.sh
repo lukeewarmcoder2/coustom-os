@@ -445,8 +445,20 @@ fi
 mkdir -p "${USER_HOME}/.config/openbox"
 cat > "${USER_HOME}/.config/openbox/autostart" <<'AUTOSTART_EOF'
 # Coustom OS Desktop Shell — executed by /bin/sh (dash)
-if command -v xcompmgr >/dev/null 2>&1; then
+if command -v picom >/dev/null 2>&1; then
+    if ls /dev/dri/renderD* >/dev/null 2>&1 && [ -f "$HOME/.config/picom/picom-glx.conf" ]; then
+        picom --config "$HOME/.config/picom/picom-glx.conf" -b >/dev/null 2>&1 || \
+            picom --config "$HOME/.config/picom/picom-sw.conf" -b >/dev/null 2>&1 || true
+    elif [ -f "$HOME/.config/picom/picom-sw.conf" ]; then
+        picom --config "$HOME/.config/picom/picom-sw.conf" -b >/dev/null 2>&1 || true
+    else
+        picom -b >/dev/null 2>&1 || true
+    fi
+    export COUSTOM_COMPOSITED=1
+    sleep 0.2
+elif command -v xcompmgr >/dev/null 2>&1; then
     xcompmgr -n >/dev/null 2>&1 &
+    export COUSTOM_COMPOSITED=1
     sleep 0.2
 fi
 if [ -x /usr/local/bin/coustom-shell ]; then

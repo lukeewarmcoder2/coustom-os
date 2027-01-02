@@ -269,6 +269,9 @@ quint32 NotificationManager::notify(const QString& appName, quint32 replacesId,
                                     int expireTimeout) {
     const int expireMs = (expireTimeout < 0) ? kDefaultExpMs : expireTimeout;
     const int urgency = extractUrgency(hints);
+    if (!summary.trimmed().isEmpty()) {
+        emit notificationArrived(summary.trimmed());
+    }
 
     if (replacesId > 0) {
         for (auto* t : m_visible) {

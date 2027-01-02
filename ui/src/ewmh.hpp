@@ -13,6 +13,8 @@ namespace coustom::ewmh {
 struct WindowInfo {
     quint64 id = 0;
     QString title;
+    QString wmClass;
+    int desktop = -1;  // -1 = all desktops (sticky)
     bool active = false;
 };
 
@@ -32,11 +34,23 @@ public:
     void lowerWindow(quint64 wid);
     void activateWindow(quint64 wid);
 
+    int desktopCount() const;
+    int currentDesktop() const;
+    void switchDesktop(int index);
+    bool isOnAllDesktops(quint64 wid) const;
+    void setAllDesktops(quint64 wid, bool sendMessage);
+    void raiseWindow(quint64 wid);
+
+    void registerDefaultHotkeys();
+    void unregisterHotkeys();
+
     QVector<WindowInfo> windows(quint64 ignoreWid1 = 0, quint64 ignoreWid2 = 0) const;
     QString activeTitle(quint64 ignoreWid1 = 0, quint64 ignoreWid2 = 0) const;
 
 signals:
     void windowsChanged();
+    void desktopsChanged(int count, int current);
+    void hotkeyPressed(const QString& action);
 
 private slots:
     void onXEvent();

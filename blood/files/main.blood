@@ -59,35 +59,12 @@ pub fn classify_kind(name: str, is_dir: bool) -> str {
     if ext == "md" { return "Markdown" }
     if ext == "txt" || ext == "log" { return "Plain text" }
     if ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg" { return "Image" }
+    if ext == "mp3" || ext == "flac" || ext == "ogg" || ext == "opus" || ext == "wav" || ext == "m4a" || ext == "aac" { return "Audio" }
+    if ext == "exe" || ext == "msi" { return "Windows app" }
+    if ext == "apk" { return "Android app" }
     if ext == "iso" || ext == "zip" || ext == "tar" || ext == "gz" || ext == "xz" || ext == "zst" { return "Archive" }
     if ext == "json" || ext == "yaml" || ext == "yml" || ext == "ini" || ext == "conf" || ext == "xml" { return "Config" }
     "File"
-}
-
-priv fn comes_before(a: FileRow, b: FileRow) -> bool {
-    if a.is_dir != b.is_dir {
-        return a.is_dir
-    }
-    ascii_lower(a.name) < ascii_lower(b.name)
-}
-
-priv fn insert_sorted(mut list: Vec<FileRow>, item: FileRow) {
-    let out: Vec<FileRow> = []
-    let placed = false
-    for i in 0..list.len() {
-        let cur = list.get_cloned(i)
-        if cur is .Some(c) {
-            if !placed && comes_before(item, c) {
-                out.push(item.clone())
-                placed = true
-            }
-            out.push(c)
-        }
-    }
-    if !placed {
-        out.push(item.clone())
-    }
-    list = out
 }
 
 pub fn list_dir(dir: str, filter: str) -> Result<Vec<FileRow>, str> needs { std.sys.Fs } {
@@ -117,7 +94,7 @@ pub fn list_dir(dir: str, filter: str) -> Result<Vec<FileRow>, str> needs { std.
                     size = 0
                 },
             }
-            insert_sorted(mut out, FileRow {
+            out.push(FileRow {
                 name: de.name.clone(),
                 path: full,
                 is_dir: is_dir,
@@ -129,6 +106,10 @@ pub fn list_dir(dir: str, filter: str) -> Result<Vec<FileRow>, str> needs { std.
                 executable: (mode & 0o111) != 0,
             })
         }
+    }
+    out.sort_by_key { r =>
+        let rank = if r.is_dir { "0" } else { "1" }
+        "${rank}\n${ascii_lower(r.name)}\n${r.name}"
     }
     .Ok(out)
 }

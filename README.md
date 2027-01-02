@@ -1,79 +1,51 @@
 # Coustom OS
 
-Lightweight custom Linux distro with a Windows-style Python desktop environment.
-Base decisions live in `coustom-os-knowledge.txt` (project file) — this repo implements them.
+Lightweight, privacy-first custom Linux distro (Debian Trixie base) with a native
+C++20 / Qt6 **Midnight Glass** desktop shell and Blood-powered system helpers.
+Designed for X11/Openbox with zero Electron, zero telemetry, and a `<500 MB` idle RAM target.
 
-## Roadmap
+## Highlights
 
-- **Phase 1 (this drop) — Build pipeline.** `build/` scripts take a bare Debian
-  mirror to a bootable hybrid BIOS/UEFI `.iso`: debootstrap → chroot (kernel,
-  systemd, X11/Openbox, Python/PyQt6 deps) → squashfs + GRUB packaging.
-- **Phase 2 — Desktop Environment.** Python (PyQt6) taskbar, start menu
-  (reads `/usr/share/applications/*.desktop`), file manager, settings panel.
-- **Phase 3 — Optimization.** RAM profiling against the <500MB idle target;
-  Nuitka/PyInstaller compilation of the DE if Python startup bottlenecks boot.
-- **Phase 4 — Desktop polish & installer.** `de/desktop.py`, `de/lockscreen.py`,
-  vector icons (`de/icons.py`), and the live-to-disk installer (`de/installer.py`
-  + `tools/installer/coustom-install.sh`).
+- **Native C++20 / Qt6 Shell (`ui/build/coustom-shell`)**
+  - **Floating Glass Islands Top Bar** with workspaces (`1..N`, active + occupied indicators), live `/proc` CPU/RAM micro-island (zero subprocesses), in-memory **Clipboard History** (auto-wiped on lock), Control Center (Wi-Fi scan/connect, Audio, Backlight Brightness, instant & 3s Screenshot), Calendar + Focus Timer (`5m` / `15m` / `25m`), and integrated D-Bus notification daemon (`org.freedesktop.Notifications`).
+  - **Dynamic Central Pill** expanding smoothly for active `coustom-music` playback (local `0600` status file + 4-bar animated waveform), Focus Timer countdown, and notification flashes (zero idle CPU).
+  - **MRU Alt-Tab Window Switcher**, floating dock (with pinned Music app), Spotlight launcher, and procedural aurora wallpaper.
+  - **Global X11 Hotkeys** (`QSocketNotifier`, zero polling): `Alt+Space` / `Super+Space` (launcher), `Alt+Tab` / `Alt+Shift+Tab` (window switcher), `Ctrl+Alt+L` (lock), `Ctrl+Alt+Left`/`Right` (switch workspace), `Print` (built-in screenshot → `~/Pictures/Screenshots/`).
+- **Native App Suite (`ui/src/apps/`)**
+  - `coustom-files` — breadcrumbs, Blood listing, hidden files (`Ctrl+H`), XDG Trash (`Move to Trash` / `Restore` / `Empty Trash`), inline preview pane (`Space`).
+  - `coustom-settings` — Display (`coustom-display`), Network & Sound (`coustom-status`), Theme/Wallpaper (`coustom-config`).
+  - `coustom-monitor` — Donut gauges + Bezier sparklines, sortable columns, state filter pills (`All`/`Running`/`Sleeping`), pause/resume, interval selector, `SIGTERM`/`SIGKILL`.
+  - `coustom-notes` — Markdown editor with Edit/Split/Preview (`QTextBrowser`, links disabled for privacy), pinned notes (`.pins.json`), export (`.md`/`.html`), atomic save (`coustom-notes-index`).
+  - `coustom-music` — Mystify-inspired **100% offline** local music player via private `AF_UNIX` `mpv` IPC (`--no-config --load-scripts=no --no-ytdl`), recursive library & playlists, **Queue with Undo**, offline synced `.lrc` lyrics, and 6-band Equalizer (`lavfi=[equalizer=...]`).
+  - `coustom-calc`, `coustom-about`, `coustom-lock`.
+- **Glass Theme (`picom` + Beer-Lambert/Fresnel math)** — hardware GPUs get `picom` `dual_kawase` frosted blur (`ui/themes/picom/picom-glx.conf`); QEMU/software VMs auto-fall back to `xrender` (`picom-sw.conf`). Shell panels and all native apps share `design::paintGlassSurface()` / `design::applyGlassWindow()`.
 
-## Usage (Phase 1)
+## Build Pipeline
 
 Host packages:
 
 - Arch/Garuda: `debootstrap debian-archive-keyring squashfs-tools libisoburn mtools dosfstools grub`
 - Debian/Ubuntu: `debootstrap debian-archive-keyring squashfs-tools xorriso mtools dosfstools grub-pc-bin grub-efi-amd64-bin`
 
-Boot test: `sudo ./run_build.sh --probe`, then
-`../tools/boot-test/boot_test.py <iso>`.
-
 ```bash
 cd build
-sudo ./run_build.sh
+sudo ./run_build.sh          # full ISO build -> /var/lib/coustom-os-build/output/
+sudo ./run_build.sh --probe  # build with boot probe, then ../tools/boot-test/boot_test.py <iso>
 ```
 
-Output ISO lands in `/var/lib/coustom-os-build/output/`. Logs are written per-stage
-to `/var/lib/coustom-os-build/logs/`; the orchestrator stops on first failure.
-
-Each stage is idempotent-ish and can be re-run individually:
+Individual stages:
 
 ```bash
-sudo ./01_bootstrap_rootfs.sh   # skips if rootfs already exists
-sudo ./02_chroot_setup.sh       # safe to re-run; apt-get is idempotent
-sudo ./03_build_iso.sh          # re-squashes + rebuilds the ISO
+sudo ./01_bootstrap_rootfs.sh   # Debian Trixie debootstrap (skips if rootfs exists)
+sudo ./02_chroot_setup.sh       # kernel, systemd, X11/Openbox, backlight udev rule, first-boot setup
+sudo ./05_install_blood.sh      # pinned Blood toolchain + 10 native helpers
+sudo ./06_build_ui.sh           # builds all 9 C++20/Qt6 binaries inside chroot
+sudo ./03_build_iso.sh          # squashfs + hybrid BIOS/UEFI GRUB ISO
 ```
 
-## Blood toolchain
+Pass `UI_SHELL=python` to stages 2 & 6 to boot `de/session.py` instead, or `WITH_BLOOD=0` to stages 2 & 5 to omit Blood.
 
-`build/05_install_blood.sh` installs the pinned Blood release into
-`/opt/blood` (with `clang-16`) and builds the native Blood helpers:
-- `coustom-info` (`blood/sysinfo`) — procfs/OS snapshot (`--json`), used by Settings → About.
-- `coustom-apps` (`blood/apps`) — precedence-aware XDG `.desktop` scanner (`--json`), used by the Start menu via `de/desktop_entry.py` (with a Python fallback when absent).
-- `coustom-status` (`blood/status`) — volume (`amixer`), network/connections (`nmcli`), and battery (`sysfs`) query & action CLI (`--json`), used by `de/tray.py`, `de/taskbar.py`, and `de/settings.py` (with Python fallbacks when absent).
-- `coustom-config` (`blood/config`) — validated, atomic settings store (`~/.config/coustom-os/settings.json`, `--json`/`get`/`set`/`save-json`/`reset`), used by `de/config.py`.
-- `coustom-display` (`blood/display`) — `xrandr` output/mode parser and resolution setter (`--json` / `set`), used by `de/settings.py`.
-
-Skip it with `sudo WITH_BLOOD=0 ./run_build.sh`; `clang-16` stays in a rootfs
-that already has it. Stage 2 must run with the same `WITH_BLOOD` value.
-
-The toolchain needs an x86-64-v3 CPU. Shipped helper binaries are built for
-generic x86-64. Blood is pre-alpha: do not build anything security-sensitive
-with it.
-
-## Known Phase-1 gaps (tracked, not blocking)
-
-- `coustom:coustom` is a placeholder login — must be replaced with a real
-  first-boot user setup before this touches real hardware.
-- X11/Openbox only, no Wayland path — deliberate, see
-  `docs/decisions/ADR-001-display-server-choice.md`.
-- DE packages are installed but nothing is launched yet — Phase 2 wires
-  Openbox's autostart to the taskbar/start-menu processes.
-
-## New C++20 / Qt6 shell (`ui/`)
-
-Side-by-side native shell prototype (Garuda-inspired cyan/violet accents over a
-macOS-style midnight glass top bar, floating dock, Spotlight launcher, and
-procedural aurora wallpaper) powered asynchronously by all 5 Blood JSON helpers,
-with event-driven X11 window tracking (`QSocketNotifier`, zero polling).
+## Local UI Development
 
 ```bash
 cd ui
@@ -81,7 +53,29 @@ make -j$(nproc)
 ./build/coustom-shell
 ```
 
-`build/06_build_ui.sh` builds `coustom-shell` inside the Bookworm chroot and
-sets it as the default ISO session (`UI_SHELL=cpp`). Pass `UI_SHELL=python` to
-both Stage 2 and Stage 6 (or `sudo UI_SHELL=python ./run_build.sh`) to fall back
-to `de/session.py`.
+[ui/.clangd](ui/.clangd) configures `-std=c++20` and Qt6 include paths for `clangd`.
+
+## Blood Toolchain Helpers (10)
+
+Built by `build/05_install_blood.sh` (pinned `BLOOD_VERSION` + SHA-256 in `build/00_config.sh`, requires x86-64-v3 host CPU; shipped binaries target generic x86-64). Blood is pre-alpha — do not build security-critical components with it.
+
+| Binary | Source | Purpose |
+| --- | --- | --- |
+| `coustom-info` | `blood/sysinfo` | OS / procfs snapshot (`--json`) |
+| `coustom-apps` | `blood/apps` | Precedence-aware XDG `.desktop` scanner |
+| `coustom-status` | `blood/status` | Volume, network/Wi-Fi scan & connect, battery, backlight brightness |
+| `coustom-config` | `blood/config` | Validated atomic settings store (`~/.config/coustom-os/settings.json`) |
+| `coustom-display` | `blood/display` | `xrandr` output/mode parser and resolution setter |
+| `coustom-calc-eval` | `blood/calc` | Calculator expression evaluator |
+| `coustom-monitor-data` | `blood/monitor` | CPU, memory, load, and process table JSON snapshot |
+| `coustom-notes-index` | `blood/notes` | Markdown note indexer & atomic saver |
+| `coustom-files-list` | `blood/files` | Directory listing, filtering, and file-kind classifier |
+| `coustom-music-index` | `blood/music` | Offline recursive audio scanner & synced `.lrc` parser |
+
+## First-Boot Security & Privacy
+
+- Live ISO boots with placeholder `coustom:coustom` for convenience.
+- Disk installs via `tools/installer/coustom-install.sh` create the user's chosen account directly (password passed via `0600` temp file, never argv/logs).
+- On non-live boots where no custom user exists yet, `tools/firstboot/coustom-firstboot.service` runs once on `tty1` to set hostname/user/password (via stdin to `chpasswd`), optionally disable autologin, and lock the placeholder `coustom` account.
+- X11/Openbox only (no Wayland path) — see `docs/decisions/ADR-001-display-server-choice.md`.
+- Legacy Python / PyQt6 DE (`de/`) is retained as fallback (`UI_SHELL=python`) and hosts the live-to-disk installer UI (`de/installer.py` + `tools/installer/coustom-install.sh`).

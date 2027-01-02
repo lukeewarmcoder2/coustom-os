@@ -17,7 +17,7 @@ done
 mkdir -p "${ISO_STAGING_DIR}/live" "${OUTPUT_DIR}"
 
 log INFO "Squashing rootfs (this can take a few minutes)..."
-COMP=(-comp xz)
+COMP=(-comp xz -b 1M -Xdict-size 1M -Xbcj x86)
 [[ $FAST_BUILD != 1 ]] || COMP=(-comp zstd -Xcompression-level 3)
 mksquashfs "${ROOTFS_DIR}" "${ISO_STAGING_DIR}/live/filesystem.squashfs" \
     "${COMP[@]}" -noappend -e boot
@@ -32,10 +32,10 @@ cp "${INITRD_IMG[0]}" "${ISO_STAGING_DIR}/live/initrd"
 GRUB_CFG="${ISO_STAGING_DIR}/boot/grub/grub.cfg"
 mkdir -p "$(dirname "${GRUB_CFG}")"
 cat > "${GRUB_CFG}" <<EOF
-set timeout=5
+set timeout=2
 set default=0
 menuentry "${OS_NAME} ${OS_VERSION} (Live)" {
-    linux /live/vmlinuz boot=live quiet
+    linux /live/vmlinuz boot=live quiet loglevel=3 nowatchdog
     initrd /live/initrd
 }
 EOF

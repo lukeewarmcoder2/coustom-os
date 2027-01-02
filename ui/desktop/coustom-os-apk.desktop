@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Android App Runner
+Comment=Install and launch .apk files via Waydroid (vanilla FOSS, no Google apps)
+Exec=/usr/local/bin/coustom-run-apk %f
+Icon=application-vnd.android.package-archive
+Terminal=false
+NoDisplay=true
+MimeType=application/vnd.android.package-archive;
+StartupNotify=true

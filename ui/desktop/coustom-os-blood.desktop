@@ -7,4 +7,5 @@ Exec=lxterminal -e /bin/sh -c "printf '\\033[1;36m=== Coustom OS — Blood 0.0.2
 Icon=applications-development
 Terminal=false
 Categories=Development;
+NoDisplay=true
 StartupNotify=true

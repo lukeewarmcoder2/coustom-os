@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hub.hpp"
 #include "theme.hpp"
 
 #include <QAbstractButton>
@@ -13,7 +14,9 @@
 #include <QRect>
 #include <QRegion>
 #include <QString>
+#include <QWidget>
 #include <cmath>
+#include <numbers>
 
 namespace coustom::design {
 
@@ -89,6 +92,88 @@ inline QRegion roundedRectMask(const QRect& r, int radius) {
     QPainterPath path;
     path.addRoundedRect(QRectF(r), rad, rad);
     return QRegion(path.toFillPolygon().toPolygon());
+}
+
+// Beer-Lambert glass optical transmittance: T(sigma, d) = exp(-sigma * d).
+// Tuned so glass overlays (d=1.3..2.4) show visible translucency (~64%..74% alpha)
+// while keeping crisp readability and AAA foreground text contrast.
+inline int glassAlpha(double opticalDepth, double sigma = 0.28, double k = 0.52) {
+    const double d = std::max(0.0, opticalDepth);
+    const double transmittance = std::exp(-sigma * d);
+    return qBound(0, qRound(255.0 * (1.0 - k * transmittance)), 255);
+}
+
+inline bool isCompositedEnv() {
+    const QByteArray val = qgetenv("COUSTOM_COMPOSITED");
+    return val == "1" || val.compare("true", Qt::CaseInsensitive) == 0;
+}
+
+inline QString glassRgba(const char* hex, double opticalDepth) {
+    const QColor c(hex);
+    return QStringLiteral("rgba(%1, %2, %3, %4)")
+        .arg(c.red()).arg(c.green()).arg(c.blue()).arg(glassAlpha(opticalDepth));
+}
+
+// Schlick Fresnel specular approximation: F(cosTheta) = F0 + (1 - F0)(1 - cosTheta)^5.
+inline double schlickFresnel(double cosTheta, double f0 = 0.04) {
+    const double c = qBound(0.0, cosTheta, 1.0);
+    return f0 + (1.0 - f0) * std::pow(1.0 - c, 5.0);
+}
+
+// Unified Midnight Glass surface renderer (Beer-Lambert body, Fresnel grazing rim,
+// exponential layered shadow halo, and overhead cool-light specular lip).
+inline void paintGlassSurface(QPainter& p,
+                              const QRectF& card,
+                              qreal radius,
+                              bool composited,
+                              const QColor& accent = QColor(kAccent),
+                              const QColor& accentAlt = QColor(kAccentAlt),
+                              double opticalDepth = 1.6,
+                              int shadowLayers = 0) {
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    if (composited && shadowLayers > 0) {
+        p.setPen(Qt::NoPen);
+        for (int i = shadowLayers; i >= 1; --i) {
+            const int a = qBound(6, qRound(20.0 * std::exp(-0.28 * (i - 1))), 48);
+            p.setBrush(QColor(2, 4, 12, a));
+            p.drawRoundedRect(card.adjusted(-i * 1.6, -i * 0.6 + 1.8, i * 1.6, i * 1.8),
+                              radius + i * 1.2, radius + i * 1.2);
+        }
+    }
+
+    const int aTop = composited ? glassAlpha(opticalDepth) : 255;
+    const int aBot = composited ? glassAlpha(opticalDepth + 0.9) : 255;
+    QLinearGradient body(0, card.top(), 0, card.bottom());
+    body.setColorAt(0.0, QColor(28, 35, 58, aTop));
+    body.setColorAt(0.45, QColor(17, 22, 38, qMin(255, (aTop + aBot) / 2)));
+    body.setColorAt(1.0, QColor(11, 15, 27, aBot));
+    p.setBrush(body);
+
+    const int rimEdge = composited
+        ? qBound(56, qRound(255.0 * schlickFresnel(std::cos(78.0 * std::numbers::pi / 180.0)) * 1.35), 180)
+        : 175;
+    const int rimMid = composited
+        ? qBound(24, qRound(255.0 * schlickFresnel(std::cos(55.0 * std::numbers::pi / 180.0)) * 1.50), 90)
+        : 76;
+    QColor c0 = accent.isValid() ? accent : QColor(kAccent);
+    QColor c1 = accentAlt.isValid() ? accentAlt : QColor(kAccentAlt);
+    c0.setAlpha(rimEdge);
+    c1.setAlpha(rimEdge);
+    QLinearGradient rim(card.left(), card.top(), card.right(), card.bottom());
+    rim.setColorAt(0.0, c0);
+    rim.setColorAt(0.5, QColor(255, 255, 255, rimMid));
+    rim.setColorAt(1.0, c1);
+    p.setPen(QPen(rim, composited ? 1.05 : 1.45));
+    p.drawRoundedRect(card, radius, radius);
+
+    if (card.width() > radius * 2.2) {
+        p.setPen(QPen(QColor(255, 255, 255, composited ? 54 : 36), 0.9));
+        p.drawLine(QPointF(card.left() + radius, card.top() + 1.0),
+                   QPointF(card.right() - radius, card.top() + 1.0));
+    }
+    p.restore();
 }
 
 // Handcrafted elevated surface card with directional light physics:
@@ -269,13 +354,29 @@ private:
 };
 
 // Canonical dark glass application stylesheet shared across ALL native C++20/Qt6 apps.
-inline QString appStyleSheet(const QString& accentHex = QString::fromLatin1(kAccent)) {
+inline QString appStyleSheet(const QString& accentHex = QString::fromLatin1(kAccent),
+                             bool translucent = isCompositedEnv(),
+                             bool amoled = hub::load().amoledMode) {
     const QColor acc(accentHex.isEmpty() ? QString::fromLatin1(kAccent) : accentHex);
     const QString accStr = acc.isValid() ? acc.name() : QString::fromLatin1(kAccent);
-    const QString accSoft = QStringLiteral("rgba(%1, %2, %3, 38)").arg(acc.red()).arg(acc.green()).arg(acc.blue());
-    const QString accLine = QStringLiteral("rgba(%1, %2, %3, 128)").arg(acc.red()).arg(acc.green()).arg(acc.blue());
+    const QString accSoft = QStringLiteral("rgba(%1, %2, %3, 46)").arg(acc.red()).arg(acc.green()).arg(acc.blue());
+    const QString accLine = QStringLiteral("rgba(%1, %2, %3, 148)").arg(acc.red()).arg(acc.green()).arg(acc.blue());
     const double lum = relativeLuminance(acc);
     const QString accFg = (lum > 0.25) ? QString::fromLatin1(kBgDeep) : QString::fromLatin1(kFgPrimary);
+
+    const char* rawCanvas  = amoled ? "#040508" : kBgCanvas;
+    const char* rawSidebar = amoled ? "#000000" : kBgSidebar;
+    const char* rawCard    = amoled ? "#0a0c12" : kBgCard;
+    const char* rawDeep    = amoled ? "#000000" : kBgDeep;
+    const char* rawCardTop = amoled ? "#10131c" : kBgCardTop;
+    const char* rawCardBot = amoled ? "#07090e" : kBgCardBot;
+
+    const QString bgCanvas  = translucent ? glassRgba(rawCanvas, 2.0)  : QString::fromLatin1(rawCanvas);
+    const QString bgSidebar = translucent ? glassRgba(rawSidebar, 1.5) : QString::fromLatin1(rawSidebar);
+    const QString bgCard    = translucent ? glassRgba(rawCard, 2.3)    : QString::fromLatin1(rawCard);
+    const QString bgDeep    = translucent ? glassRgba(rawDeep, 2.7)    : QString::fromLatin1(rawDeep);
+    const QString bgCardTop = translucent ? glassRgba(rawCardTop, 2.0) : QString::fromLatin1(rawCardTop);
+    const QString bgCardBot = translucent ? glassRgba(rawCardBot, 2.6) : QString::fromLatin1(rawCardBot);
 
     return QStringLiteral(
         "QWidget { background: %1; color: %2; font-family: 'DejaVu Sans', sans-serif; font-size: 13px; }"
@@ -374,19 +475,30 @@ inline QString appStyleSheet(const QString& accentHex = QString::fromLatin1(kAcc
         "QMenu::separator { height: 1px; background: rgba(255,255,255,22); margin: 4px 8px; }"
         "QToolTip { background: %4; color: %2; border: 1px solid %8; border-radius: 6px; padding: 4px 8px; }"
         "QMessageBox { background: %1; }")
-        .arg(QString::fromLatin1(kBgCanvas))    // %1
+        .arg(bgCanvas)                          // %1
         .arg(QString::fromLatin1(kFgPrimary))   // %2
-        .arg(QString::fromLatin1(kBgSidebar))   // %3
-        .arg(QString::fromLatin1(kBgCard))      // %4
+        .arg(bgSidebar)                         // %3
+        .arg(bgCard)                            // %4
         .arg(QString::fromLatin1(kFgSecondary)) // %5
         .arg(QString::fromLatin1(kFgMuted))     // %6
         .arg(accSoft)                           // %7
         .arg(accLine)                           // %8
         .arg(accStr)                            // %9
         .arg(accFg)                             // %10
-        .arg(QString::fromLatin1(kBgDeep))      // %11
-        .arg(QString::fromLatin1(kBgCardTop))   // %12
-        .arg(QString::fromLatin1(kBgCardBot));  // %13
+        .arg(bgDeep)                            // %11
+        .arg(bgCardTop)                         // %12
+        .arg(bgCardBot);                        // %13
+}
+
+inline void applyGlassWindow(QWidget* w, const QString& accentHex = QString::fromLatin1(kAccent)) {
+    if (!w) return;
+    const bool comp = isCompositedEnv();
+    const bool amoled = hub::load().amoledMode;
+    if (comp) {
+        w->setAttribute(Qt::WA_TranslucentBackground, true);
+        w->setAttribute(Qt::WA_StyledBackground, true);
+    }
+    w->setStyleSheet(appStyleSheet(accentHex, comp, amoled));
 }
 
 }  // namespace coustom::design

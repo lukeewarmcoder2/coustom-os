@@ -191,6 +191,7 @@ void DesktopSurface::applyDesktopHints(bool sendMessage) {
     if (!wid) return;
     if (!sendMessage) QGuiApplication::sync();
     m_ewmh->setWindowType(wid, "_NET_WM_WINDOW_TYPE_DESKTOP");
+    m_ewmh->setAllDesktops(wid, sendMessage);
     m_ewmh->addWmStates(wid, {
         "_NET_WM_STATE_BELOW",
         "_NET_WM_STATE_STICKY",

@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -22,7 +23,10 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QSet>
+#include <QTextBrowser>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -40,8 +44,8 @@ QString notesDir() {
 // Rich handcrafted sidebar note card with active cyan left indicator bar.
 class NoteCard : public QPushButton {
 public:
-    NoteCard(const QString& title, const QString& snippet, const QString& when, bool active)
-        : m_title(title), m_snippet(snippet), m_when(when), m_active(active) {
+    NoteCard(const QString& title, const QString& snippet, const QString& when, bool active, bool pinned)
+        : m_title(title), m_snippet(snippet), m_when(when), m_active(active), m_pinned(pinned) {
         setFixedHeight(74);
         setCursor(Qt::PointingHandCursor);
         setStyleSheet("background: transparent; border: none;");
@@ -93,11 +97,18 @@ protected:
         f.setPixelSize(10); p.setFont(f);
         p.setPen(QColor(design::kFgMuted));
         p.drawText(QRectF(tx, r.top() + 50, tw, 14), Qt::AlignLeft | Qt::AlignVCenter, m_when);
+
+        if (m_pinned) {
+            f.setPixelSize(12); f.setBold(true); p.setFont(f);
+            p.setPen(QColor(design::kAccent));
+            p.drawText(QRectF(r.right() - 24, r.top() + 10, 16, 16), Qt::AlignCenter, "★");
+        }
     }
 
 private:
     QString m_title, m_snippet, m_when;
     bool m_active = false;
+    bool m_pinned = false;
 };
 
 class NotesWindow : public QWidget {
@@ -105,7 +116,7 @@ public:
     NotesWindow() {
         blood::BloodClient client;
         const auto cfg = client.loadConfig();
-        setStyleSheet(design::appStyleSheet(cfg.accent));
+        design::applyGlassWindow(this, cfg.accent);
         setWindowTitle("Notes — Coustom OS");
         setWindowIcon(icons::notes(32));
         resize(960, 620);
@@ -199,6 +210,40 @@ public:
         addFmt("`Code`", "`", "`");
         tbLay->addStretch(1);
 
+        auto addModeBtn = [this, tbLay](const QString& label, int mode) {
+            auto* b = new QPushButton(label);
+            b->setCheckable(true);
+            b->setChecked(mode == m_viewMode);
+            b->setFixedHeight(28);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setStyleSheet(
+                "QPushButton { background: transparent; color: #9aa3c2; border: 1px solid transparent; border-radius: 6px; padding: 0 9px; font-weight: 600; font-size: 11px; }"
+                "QPushButton:checked { background: rgba(125,207,255,38); color: #e8ecf8; border-color: rgba(125,207,255,100); }"
+                "QPushButton:hover { background: rgba(125,207,255,22); color: #e8ecf8; }");
+            connect(b, &QPushButton::clicked, this, [this, mode]() { setViewMode(mode); });
+            tbLay->addWidget(b);
+            m_modeBtns.push_back(b);
+        };
+        addModeBtn("Edit", 0);
+        addModeBtn("Split", 1);
+        addModeBtn("Preview", 2);
+
+        m_pinBtn = new QPushButton("☆ Pin");
+        m_pinBtn->setFixedHeight(28);
+        m_pinBtn->setCursor(Qt::PointingHandCursor);
+        m_pinBtn->setStyleSheet("QPushButton { background: transparent; color: #b4bdd8; border: none; border-radius: 6px; padding: 0 9px; font-weight: 600; font-size: 12px; }"
+                                "QPushButton:hover { background: rgba(125,207,255,34); color: #e8ecf8; }");
+        connect(m_pinBtn, &QPushButton::clicked, this, [this]() { togglePinCurrent(); });
+        tbLay->addWidget(m_pinBtn);
+
+        auto* exportBtn = new QPushButton("Export");
+        exportBtn->setFixedHeight(28);
+        exportBtn->setCursor(Qt::PointingHandCursor);
+        exportBtn->setStyleSheet("QPushButton { background: transparent; color: #b4bdd8; border: none; border-radius: 6px; padding: 0 9px; font-weight: 600; font-size: 12px; }"
+                                 "QPushButton:hover { background: rgba(125,207,255,34); color: #e8ecf8; }");
+        connect(exportBtn, &QPushButton::clicked, this, [this]() { exportCurrent(); });
+        tbLay->addWidget(exportBtn);
+
         auto* delBtn = new QPushButton("Delete");
         delBtn->setObjectName("Danger");
         delBtn->setFixedHeight(28);
@@ -211,13 +256,16 @@ public:
         // Elevated paper reading surface
         auto* paper = new design::GlassCard(16);
         auto* pLay = new QVBoxLayout(paper);
-        pLay->setContentsMargins(32, 26, 32, 22);
+        pLay->setContentsMargins(28, 22, 28, 18);
         pLay->setSpacing(10);
 
         m_titleEdit = new QLineEdit();
         m_titleEdit->setPlaceholderText("Note title…");
         m_titleEdit->setStyleSheet("font-size: 23px; font-weight: 700; color: #e8ecf8; background: transparent; border: none; padding: 0;");
-        connect(m_titleEdit, &QLineEdit::textEdited, this, [this]() { scheduleSave(); });
+        connect(m_titleEdit, &QLineEdit::textEdited, this, [this]() {
+            if (m_viewMode != 0) renderPreview();
+            scheduleSave();
+        });
         pLay->addWidget(m_titleEdit);
 
         auto* div = new QFrame();
@@ -225,15 +273,33 @@ public:
         div->setStyleSheet("background: rgba(255,255,255,18); border: none;");
         pLay->addWidget(div);
 
+        auto* contentRow = new QHBoxLayout();
+        contentRow->setSpacing(18);
+
         m_editor = new QPlainTextEdit();
         m_editor->setPlaceholderText("Start writing your thoughts, ideas, or Blood snippets…");
-        m_editor->setMaximumWidth(660);
         m_editor->setStyleSheet("background: transparent; border: none; font-size: 14px; color: #dce3f5; padding: 4px 0;");
         connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
             updateStats();
+            if (m_viewMode != 0) renderPreview();
             if (!m_loading) scheduleSave();
         });
-        pLay->addWidget(m_editor, 1);
+        contentRow->addWidget(m_editor, 1);
+
+        m_preview = new QTextBrowser();
+        m_preview->setOpenExternalLinks(false);
+        m_preview->setOpenLinks(false);
+        m_preview->setStyleSheet("QTextBrowser { background: rgba(10,13,22,120); border: 1px solid rgba(255,255,255,14); border-radius: 10px; color: #dce3f5; padding: 12px; font-size: 14px; }");
+        m_preview->document()->setDefaultStyleSheet(
+            "h1, h2, h3 { color: #e8ecf8; margin-top: 10px; }"
+            "code { background-color: #1c2235; color: #7dcfff; padding: 2px 4px; }"
+            "pre { background-color: #101524; color: #dce3f5; padding: 8px; }"
+            "a { color: #7dcfff; }"
+            "blockquote { color: #9aa3c2; margin-left: 12px; }");
+        m_preview->hide();
+        contentRow->addWidget(m_preview, 1);
+
+        pLay->addLayout(contentRow, 1);
 
         mwLay->addWidget(paper, 1);
 
@@ -258,12 +324,97 @@ public:
         m_saveTimer->setInterval(450);
         connect(m_saveTimer, &QTimer::timeout, this, [this]() { saveCurrent(); });
 
+        loadPins();
         ensureSeedNote();
         reloadList();
         if (!m_paths.isEmpty()) openPath(m_paths.first());
     }
 
 private:
+    QString pinsFile() const { return QDir(notesDir()).filePath(".pins.json"); }
+
+    void loadPins() {
+        m_pins.clear();
+        QFile f(pinsFile());
+        if (!f.open(QIODevice::ReadOnly)) return;
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        if (!doc.isArray()) return;
+        for (const QJsonValue& v : doc.array()) {
+            const QString s = v.toString();
+            if (!s.isEmpty()) m_pins.insert(s);
+        }
+    }
+
+    void savePins() const {
+        QJsonArray arr;
+        for (const QString& s : m_pins) arr.push_back(s);
+        QSaveFile f(pinsFile());
+        if (f.open(QIODevice::WriteOnly)) {
+            f.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
+            f.commit();
+        }
+    }
+
+    bool isPinned(const QString& path) const {
+        return m_pins.contains(QFileInfo(path).fileName());
+    }
+
+    void updatePinButton() {
+        if (!m_pinBtn) return;
+        const bool pinned = !m_currentPath.isEmpty() && isPinned(m_currentPath);
+        m_pinBtn->setText(pinned ? "★ Pinned" : "☆ Pin");
+        m_pinBtn->setStyleSheet(pinned
+            ? "QPushButton { background: rgba(125,207,255,32); color: #7dcfff; border: 1px solid rgba(125,207,255,95); border-radius: 6px; padding: 0 9px; font-weight: 600; font-size: 12px; }"
+            : "QPushButton { background: transparent; color: #b4bdd8; border: none; border-radius: 6px; padding: 0 9px; font-weight: 600; font-size: 12px; }"
+              "QPushButton:hover { background: rgba(125,207,255,34); color: #e8ecf8; }");
+    }
+
+    void togglePinCurrent() {
+        if (m_currentPath.isEmpty()) return;
+        const QString key = QFileInfo(m_currentPath).fileName();
+        if (m_pins.contains(key)) m_pins.remove(key);
+        else m_pins.insert(key);
+        savePins();
+        updatePinButton();
+        reloadList();
+    }
+
+    void setViewMode(int mode) {
+        m_viewMode = mode;
+        for (int i = 0; i < m_modeBtns.size(); ++i) m_modeBtns[i]->setChecked(i == mode);
+        m_editor->setVisible(mode == 0 || mode == 1);
+        m_preview->setVisible(mode == 1 || mode == 2);
+        if (mode != 0) renderPreview();
+    }
+
+    void renderPreview() {
+        if (!m_preview) return;
+        const QString title = m_titleEdit->text().trimmed();
+        const QString md = (title.isEmpty() ? QString() : ("# " + title + "\n\n")) + m_editor->toPlainText();
+        m_preview->setMarkdown(md);
+    }
+
+    void exportCurrent() {
+        if (m_currentPath.isEmpty()) return;
+        const QString suggested = QDir::homePath() + "/" + (m_titleEdit->text().trimmed().isEmpty() ? "note" : m_titleEdit->text().trimmed().replace('/', '-')) + ".md";
+        const QString outPath = QFileDialog::getSaveFileName(
+            this, "Export Note", suggested, "Markdown (*.md);;HTML (*.html)");
+        if (outPath.isEmpty()) return;
+        const QString title = m_titleEdit->text().trimmed().isEmpty() ? "Untitled Note" : m_titleEdit->text().trimmed();
+        const QString md = "# " + title + "\n\n" + m_editor->toPlainText();
+        QByteArray outBytes;
+        if (outPath.endsWith(".html", Qt::CaseInsensitive)) {
+            QTextDocument doc;
+            doc.setMarkdown(md);
+            outBytes = doc.toHtml().toUtf8();
+        } else {
+            outBytes = md.toUtf8();
+        }
+        QSaveFile f(outPath);
+        if (!f.open(QIODevice::WriteOnly) || f.write(outBytes) < 0 || !f.commit()) {
+            QMessageBox::warning(this, "Export Note", "Could not write exported file.");
+        }
+    }
     void ensureSeedNote() {
         QDir d(notesDir());
         if (!d.entryList({"*.md"}, QDir::Files).isEmpty()) return;
@@ -280,7 +431,8 @@ private:
             delete item;
         }
         const QString q = m_search->text().trimmed();
-        m_paths.clear();
+        struct NoteMeta { QString path, title, snippet, when; bool pinned; };
+        QVector<NoteMeta> items;
 
         bool usedBlood = false;
         const QString bloodBin = QStringLiteral("/usr/local/bin/coustom-notes-index");
@@ -296,14 +448,10 @@ private:
                     for (const auto& v : doc.array()) {
                         const QJsonObject o = v.toObject();
                         const QString path = o["path"].toString();
-                        const QString title = o["title"].toString();
-                        const QString snippet = o["snippet"].toString();
                         const qint64 modS = static_cast<qint64>(o["modified_s"].toDouble());
-                        const QString when = QDateTime::fromSecsSinceEpoch(modS).toString("MMM d  ·  HH:mm");
-                        m_paths.push_back(path);
-                        auto* card = new NoteCard(title, snippet, when, path == m_currentPath);
-                        connect(card, &QPushButton::clicked, this, [this, path]() { openPath(path); });
-                        m_listLay->addWidget(card);
+                        items.push_back({path, o["title"].toString(), o["snippet"].toString(),
+                                         QDateTime::fromSecsSinceEpoch(modS).toString("MMM d  ·  HH:mm"),
+                                         isPinned(path)});
                     }
                 }
             }
@@ -326,12 +474,23 @@ private:
                 const QString shownTitle = title.isEmpty() ? info.baseName() : title;
                 if (!ql.isEmpty() && !shownTitle.toLower().contains(ql) && !text.toLower().contains(ql)) continue;
                 const QString path = info.absoluteFilePath();
-                m_paths.push_back(path);
-                auto* card = new NoteCard(shownTitle, snippet, info.lastModified().toString("MMM d  ·  HH:mm"),
-                                          path == m_currentPath);
-                connect(card, &QPushButton::clicked, this, [this, path]() { openPath(path); });
-                m_listLay->addWidget(card);
+                items.push_back({path, shownTitle, snippet,
+                                 info.lastModified().toString("MMM d  ·  HH:mm"),
+                                 isPinned(path)});
             }
+        }
+
+        std::stable_sort(items.begin(), items.end(), [](const NoteMeta& a, const NoteMeta& b) {
+            return a.pinned && !b.pinned;
+        });
+
+        m_paths.clear();
+        for (const auto& it : items) {
+            m_paths.push_back(it.path);
+            auto* card = new NoteCard(it.title, it.snippet, it.when, it.path == m_currentPath, it.pinned);
+            const QString target = it.path;
+            connect(card, &QPushButton::clicked, this, [this, target]() { openPath(target); });
+            m_listLay->addWidget(card);
         }
         m_countLbl->setText(QStringLiteral("%1 NOTE%2").arg(m_paths.size()).arg(m_paths.size() == 1 ? "" : "S"));
     }
@@ -349,7 +508,9 @@ private:
         m_editor->setPlainText((nl >= 0 ? raw.mid(nl + 1) : QString()).trimmed());
         m_saveDot->setStyleSheet("color: #73daca; font-size: 10px;");
         m_saveLbl->setText("Saved");
+        updatePinButton();
         updateStats();
+        if (m_viewMode != 0) renderPreview();
         m_loading = false;
         reloadList();
     }
@@ -405,11 +566,15 @@ private:
         if (m_currentPath.isEmpty()) return;
         if (QMessageBox::question(this, "Delete Note", "Delete this note permanently?",
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+        const QString removedKey = QFileInfo(m_currentPath).fileName();
         QFile::remove(m_currentPath);
+        if (m_pins.remove(removedKey)) savePins();
         m_currentPath.clear();
         m_dirty = false;
         m_titleEdit->clear();
         m_loading = true; m_editor->clear(); m_loading = false;
+        if (m_viewMode != 0) renderPreview();
+        updatePinButton();
         reloadList();
         if (!m_paths.isEmpty()) openPath(m_paths.first());
     }
@@ -426,6 +591,11 @@ private:
     QVBoxLayout* m_listLay = nullptr;
     QLineEdit* m_titleEdit = nullptr;
     QPlainTextEdit* m_editor = nullptr;
+    QTextBrowser* m_preview = nullptr;
+    QPushButton* m_pinBtn = nullptr;
+    QVector<QPushButton*> m_modeBtns;
+    QSet<QString> m_pins;
+    int m_viewMode = 0;
     QLabel* m_statsLbl = nullptr;
     QLabel* m_saveDot = nullptr;
     QLabel* m_saveLbl = nullptr;

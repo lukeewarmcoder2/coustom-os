@@ -26,6 +26,7 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <functional>
 
 using namespace coustom;
 
@@ -161,7 +162,7 @@ class SettingsWindow : public QWidget {
 public:
     explicit SettingsWindow(const QString& initialTab) {
         m_cfg = m_blood.loadConfig();
-        setStyleSheet(design::appStyleSheet(m_cfg.accent));
+        design::applyGlassWindow(this, m_cfg.accent);
         setWindowTitle("Settings — Coustom OS");
         setWindowIcon(icons::settings(32));
         resize(940, 640);
@@ -198,11 +199,12 @@ public:
         m_stack = new QStackedWidget();
         struct TabDef { QString key; QString label; QIcon icon; QWidget* page; };
         const QVector<TabDef> tabs = {
-            {"appearance", "Appearance", icons::brandMark(22), buildAppearancePage()},
-            {"display",    "Display",    icons::monitor(22),   buildDisplayPage()},
-            {"network",    "Network",    icons::browser(22),   buildNetworkPage()},
-            {"sound",      "Sound",      icons::music(22),     buildSoundPage()},
-            {"about",      "About",      icons::sysinfo(22),   buildAboutPage()},
+            {"appearance", "Appearance",   icons::brandMark(22), buildAppearancePage()},
+            {"hub",        "Infinity Hub", icons::code(22),      buildInfinityHubPage()},
+            {"display",    "Display",      icons::monitor(22),   buildDisplayPage()},
+            {"network",    "Network",      icons::browser(22),   buildNetworkPage()},
+            {"sound",      "Sound",        icons::music(22),     buildSoundPage()},
+            {"about",      "About",        icons::sysinfo(22),   buildAboutPage()},
         };
 
         int startIdx = 0;
@@ -593,6 +595,108 @@ private:
         return page;
     }
 
+    QWidget* buildInfinityHubPage() {
+        QVBoxLayout* lay = nullptr;
+        QWidget* page = wrapPage(
+            "Infinity Hub",
+            "Live top-bar modules, AMOLED glass, lock clock style, and wallpaper-derived accents (100% local).",
+            &lay);
+
+        auto* card = new design::GlassCard(16);
+        auto* cLay = new QVBoxLayout(card);
+        cLay->setContentsMargins(20, 18, 20, 18);
+        cLay->setSpacing(12);
+
+        m_hubCfg = hub::load();
+        auto addToggle = [this, cLay](const QString& label, const QString& desc, bool initial,
+                                      std::function<void(bool)> onChange) {
+            auto* row = new QHBoxLayout();
+            auto* txt = new QVBoxLayout();
+            txt->setSpacing(2);
+            auto* l = new QLabel(label);
+            l->setStyleSheet("font-weight: 600; color: #e8ecf8;");
+            auto* d = new QLabel(desc);
+            d->setObjectName("Muted");
+            txt->addWidget(l);
+            txt->addWidget(d);
+            row->addLayout(txt, 1);
+
+            auto* sw = new design::ToggleSwitch();
+            sw->setChecked(initial);
+            connect(sw, &QAbstractButton::toggled, this, [this, onChange](bool on) {
+                onChange(on);
+                hub::save(m_hubCfg);
+            });
+            row->addWidget(sw);
+            cLay->addLayout(row);
+        };
+
+        addToggle("CPU / RAM Micro-Island", "Show live /proc usage pill in the top bar.", m_hubCfg.showStats,
+                  [this](bool on) { m_hubCfg.showStats = on; });
+        addToggle("Clipboard History Pill", "In-memory clipboard popup (auto-wiped on lock).", m_hubCfg.showClipboard,
+                  [this](bool on) { m_hubCfg.showClipboard = on; });
+        addToggle("Privacy Chips (MIC / CAM)", "Show live local indicator dots when mic or camera is active.", m_hubCfg.showPrivacyChips,
+                  [this](bool on) { m_hubCfg.showPrivacyChips = on; });
+        addToggle("Show Clock Seconds", "Display HH:mm:ss in Dynamic Pill and lock screen.", m_hubCfg.clockSeconds,
+                  [this](bool on) { m_hubCfg.clockSeconds = on; });
+        addToggle("Pitch-Black AMOLED Glass", "Use true OLED black base tiers across native apps.", m_hubCfg.amoledMode,
+                  [this](bool on) {
+                      m_hubCfg.amoledMode = on;
+                      design::applyGlassWindow(this, m_cfg.accent);
+                  });
+
+        auto* lockRow = new QHBoxLayout();
+        auto* lockLbl = new QLabel("Lock Screen Clock Style");
+        lockLbl->setStyleSheet("font-weight: 600; color: #e8ecf8;");
+        lockRow->addWidget(lockLbl, 1);
+        auto* styleBox = new QComboBox();
+        styleBox->addItem("Minimal (HH:mm)", "minimal");
+        styleBox->addItem("Stacked (HH / mm)", "stacked");
+        styleBox->addItem("Side Editorial", "side");
+        const int curIdx = styleBox->findData(m_hubCfg.lockClockStyle);
+        styleBox->setCurrentIndex(curIdx >= 0 ? curIdx : 0);
+        connect(styleBox, &QComboBox::currentIndexChanged, this, [this, styleBox]() {
+            m_hubCfg.lockClockStyle = styleBox->currentData().toString();
+            hub::save(m_hubCfg);
+        });
+        lockRow->addWidget(styleBox);
+        cLay->addLayout(lockRow);
+        lay->addWidget(card);
+
+        auto* matCard = new design::GlassCard(16);
+        auto* mLay = new QHBoxLayout(matCard);
+        mLay->setContentsMargins(20, 16, 20, 16);
+        mLay->setSpacing(12);
+        auto* mText = new QVBoxLayout();
+        auto* mt = new QLabel("Material-You Auto Accent");
+        mt->setStyleSheet("font-weight: 600; color: #e8ecf8;");
+        m_matInfoLbl = new QLabel("Extract a WCAG-verified dominant hue from your current wallpaper.");
+        m_matInfoLbl->setObjectName("Muted");
+        mText->addWidget(mt);
+        mText->addWidget(m_matInfoLbl);
+        mLay->addLayout(mText, 1);
+
+        auto* matBtn = new QPushButton("Extract from Wallpaper");
+        matBtn->setObjectName("Primary");
+        connect(matBtn, &QPushButton::clicked, this, [this]() {
+            const QString wp = m_blood.loadConfig().wallpaper;
+            const QColor extracted = hub::extractDominantAccent(wp.isEmpty() ? m_cfg.wallpaper : wp);
+            if (!extracted.isValid()) {
+                m_matInfoLbl->setText("No wallpaper file set — pick one in Appearance first.");
+                return;
+            }
+            const QString hex = extracted.name();
+            m_cfg.accent = hex;
+            m_blood.setConfigValue("taskbar_accent", hex);
+            design::applyGlassWindow(this, hex);
+            m_matInfoLbl->setText(QStringLiteral("Applied accent %1 (WCAG AA verified).").arg(hex));
+        });
+        mLay->addWidget(matBtn);
+        lay->addWidget(matCard);
+        lay->addStretch(1);
+        return page;
+    }
+
     void applyAbout(const blood::SysInfo& info) {
         if (info.memTotalMib > 0) {
             const double pct = 100.0 * info.memUsedMib / info.memTotalMib;
@@ -601,7 +705,7 @@ private:
         }
         m_aboutSpecLbl->setText(QStringLiteral(
             "OS:  %1\nKernel:  %2\nCPU:  %3 (%4 thread(s))\nMemory:  %5 / %6 MiB\nLoad (1m):  %7\nToolchain:  Blood 0.0.26")
-            .arg(info.os.isEmpty() ? "Coustom OS (Debian Bookworm)" : info.os)
+            .arg(info.os.isEmpty() ? "Coustom OS (Debian Trixie)" : info.os)
             .arg(info.kernel.isEmpty() ? "Linux" : info.kernel)
             .arg(info.cpu.isEmpty() ? "x86_64" : info.cpu)
             .arg(info.cpuThreads)
@@ -612,6 +716,8 @@ private:
 
     blood::BloodClient m_blood;
     blood::ConfigData m_cfg;
+    hub::HubConfig m_hubCfg;
+    QLabel* m_matInfoLbl = nullptr;
     QStackedWidget* m_stack = nullptr;
     QVector<QPushButton*> m_navBtns;
     QVector<QPair<QPushButton*, QString>> m_swatches;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stage 6 — Compile the native C++20 / Qt6 shell and app suite (`ui/`) inside
-# the target rootfs (matching Bookworm's glibc, Qt 6.4, and libX11) and install
+# the target rootfs (matching Trixie's glibc, Qt 6.8, and libX11) and install
 # binaries + .desktop entries. Runs after stage 5, before stage 3.
 
 set -euo pipefail
@@ -11,7 +11,7 @@ require_root
 
 [[ -x ${ROOTFS_DIR}/usr/bin/env ]] || { log ERROR "No rootfs at ${ROOTFS_DIR}"; exit 1; }
 
-UI_BINS=(coustom-shell coustom-files coustom-settings coustom-monitor coustom-notes coustom-calc coustom-about coustom-lock)
+UI_BINS=(coustom-shell coustom-files coustom-settings coustom-monitor coustom-notes coustom-music coustom-viewer coustom-installer coustom-calc coustom-about coustom-lock)
 for b in "${UI_BINS[@]}"; do
     rm -f -- "${ROOTFS_DIR}/usr/local/bin/${b}"
 done
@@ -73,6 +73,9 @@ if [[ -d "${UI_SRC}/desktop" ]]; then
     for df in "${UI_SRC}/desktop"/*.desktop; do
         [[ -f "$df" ]] && install -m 0644 "$df" "${ROOTFS_DIR}/usr/share/applications/"
     done
+    if [[ -x "${ROOTFS_DIR}/usr/bin/update-desktop-database" ]]; then
+        chroot "${ROOTFS_DIR}" /usr/bin/update-desktop-database /usr/share/applications || true
+    fi
 fi
 
 log INFO "Installed ${#UI_BINS[@]} native C++20/Qt6 binaries + desktop entries."

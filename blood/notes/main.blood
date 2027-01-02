@@ -93,23 +93,17 @@ priv fn summarize_text(path: str, name: str, text: str, modified_s: i64) -> Note
     }
 }
 
-priv fn insert_newest_first(mut list: Vec<NoteSummary>, item: NoteSummary) {
-    let out: Vec<NoteSummary> = []
-    let placed = false
-    for i in 0..list.len() {
-        let cur = list.get_cloned(i)
-        if cur is .Some(c) {
-            if !placed && item.modified_s > c.modified_s {
-                out.push(item.clone())
-                placed = true
-            }
-            out.push(c)
-        }
+priv fn pad13_str(s: str) -> str {
+    if s.len() >= 13 {
+        return s.clone()
     }
-    if !placed {
-        out.push(item.clone())
+    let out = ""
+    let need = 13 - s.len()
+    for _i in 0..need {
+        out.push("0")
     }
-    list = out
+    out.push(s)
+    out
 }
 
 priv fn file_mod_s(path: str) -> i64 needs { std.sys.Fs } {
@@ -138,8 +132,20 @@ pub fn list_notes(dir: str, query: str) -> Vec<NoteSummary> needs { std.sys.Fs }
             if !q.is_empty() && !ascii_lower(summary.title).contains(q) && !ascii_lower(text).contains(q) {
                 continue
             }
-            insert_newest_first(mut out, summary)
+            out.push(summary)
         }
+    }
+    out.sort_by_key { n =>
+        let max_ts: i64 = 9_999_999_999_999
+        let inv: i64 = if n.modified_s <= 0 {
+            max_ts
+        } else if n.modified_s >= max_ts {
+            0
+        } else {
+            max_ts - n.modified_s
+        }
+        let inv_s = pad13_str("${inv}")
+        "${inv_s}\n${ascii_lower(n.title)}\n${n.name}"
     }
     out
 }

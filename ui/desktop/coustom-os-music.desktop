@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Music
+GenericName=Offline Music Player
+Comment=Privacy-first local music player with synced .lrc lyrics, queue undo, and 6-band EQ
+Exec=/usr/local/bin/coustom-music %F
+Icon=multimedia-audio-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/wav;audio/mp4;audio/aac;
+StartupNotify=true

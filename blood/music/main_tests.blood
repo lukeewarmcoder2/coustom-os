@@ -1,0 +1,28 @@
+namespace music
+
+test "scans and sorts local audio tracks recursively" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/music/Synth")?
+        std.sys.write_text("/music/Synth/01 - Aurora - Night Drive.flac", "x")?
+        std.sys.write_text("/music/Synth/cover.jpg", "x")?
+        std.sys.write_text("/music/ambient.ogg", "x")?
+        let tracks = scan_dirs(["/music"])
+        assert tracks.len() == 2
+        assert tracks[0].artist == "Aurora"
+        assert tracks[0].title == "Night Drive"
+        assert tracks[1].title == "ambient"
+        assert tracks[1].artist == "music"
+    }
+}
+
+test "parses synced lrc with multi-timestamp lines" {
+    let raw = "[ar:Test]\n[00:12.50][00:40.00]Chorus line\n[00:05.125]Intro line\n[00:20]Simple\n"
+    let rows = parse_lrc(raw)
+    assert rows.len() == 4
+    assert rows[0].time_ms == 5125
+    assert rows[0].text == "Intro line"
+    assert rows[1].time_ms == 12500
+    assert rows[1].text == "Chorus line"
+    assert rows[2].time_ms == 20000
+    assert rows[3].time_ms == 40000
+}

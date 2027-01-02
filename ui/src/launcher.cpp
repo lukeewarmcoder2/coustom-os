@@ -168,45 +168,19 @@ SpotlightLauncher::SpotlightLauncher(ewmh::EwmhManager* ewmh, const theme::Palet
     powerRow->addStretch(1);
 
     auto* kbdHint = new QLabel("↵ Launch   Esc Close");
-    kbdHint->setStyleSheet("color: #6f789a; font-size: 8pt;");
+    kbdHint->setStyleSheet("color: #8b95b8; font-size: 8pt;");
     powerRow->addWidget(kbdHint);
     root->addLayout(powerRow);
 }
 
 void SpotlightLauncher::paintEvent(QPaintEvent*) {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing, true);
     const bool comp = m_ewmh && m_ewmh->isComposited();
     const QRectF card = comp
         ? QRectF(rect()).adjusted(kShadow, kShadow, -kShadow, -kShadow)
         : QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-
-    if (comp) {
-        // Floating layered drop shadow — only when compositor is active.
-        for (int i = 5; i >= 1; --i) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(2, 4, 10, 14 + (5 - i) * 10));
-            p.drawRoundedRect(card.adjusted(-i * 2.0, -i * 1.0 + 3.0, i * 2.0, i * 2.4),
-                              kOuterR + i * 1.5, kOuterR + i * 1.5);
-        }
-    }
-
-    QLinearGradient bg(0, card.top(), 0, card.bottom());
-    bg.setColorAt(0.0, QColor(24, 29, 48, comp ? 242 : 255));
-    bg.setColorAt(0.35, QColor(15, 19, 32, comp ? 244 : 255));
-    bg.setColorAt(1.0, QColor(11, 14, 25, comp ? 248 : 255));
-    p.setBrush(bg);
-
-    QLinearGradient rim(card.left(), card.top(), card.right(), card.bottom());
-    rim.setColorAt(0.0, QColor(125, 207, 255, comp ? 140 : 185));
-    rim.setColorAt(0.5, QColor(255, 255, 255, comp ? 48 : 72));
-    rim.setColorAt(1.0, QColor(187, 154, 247, comp ? 140 : 185));
-    p.setPen(QPen(rim, comp ? 1.2 : 1.6));
-    p.drawRoundedRect(card, kOuterR, kOuterR);
-
-    p.setPen(QPen(QColor(255, 255, 255, 58), 1.0));
-    p.drawLine(QPointF(card.left() + 24, card.top() + 1.2),
-               QPointF(card.right() - 24, card.top() + 1.2));
+    design::paintGlassSurface(p, card, kOuterR, comp,
+                              QColor(m_pal.accent), QColor(m_pal.accentAlt), 2.4, comp ? 5 : 0);
 }
 
 void SpotlightLauncher::setSysInfo(const blood::SysInfo& info) {

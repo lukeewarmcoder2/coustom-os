@@ -52,6 +52,10 @@ DockBar::DockBar(ewmh::EwmhManager* ewmh, const theme::Palette& palette, QWidget
         else
             QProcess::startDetached("python3", {"/opt/coustom-os/de/filemanager.py"});
     }), 0, Qt::AlignVCenter);
+    m_rootLayout->addWidget(makePinnedButton(icons::music(34), "Music", []() {
+        if (QFileInfo::exists("/usr/local/bin/coustom-music"))
+            QProcess::startDetached("/usr/local/bin/coustom-music", {});
+    }), 0, Qt::AlignVCenter);
     m_rootLayout->addWidget(makePinnedButton(icons::browser(34), "Browser", []() {
         QProcess::startDetached("falkon", {});
     }), 0, Qt::AlignVCenter);
@@ -171,43 +175,13 @@ void DockBar::setWindows(const QVector<ewmh::WindowInfo>& windows) {
 
 void DockBar::paintEvent(QPaintEvent*) {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing, true);
-
     const bool comp = m_ewmh && m_ewmh->isComposited();
     const qreal pad = comp ? kShadowPad : 0.0;
     const QRectF pill = comp
         ? QRectF(rect()).adjusted(pad, pad, -pad, -2.0)
         : QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-
-    if (comp) {
-        // Layered ambient shadow halo (floating macOS depth) — only when composited.
-        for (int i = 4; i >= 1; --i) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(2, 4, 10, 16 + (4 - i) * 10));
-            p.drawRoundedRect(pill.adjusted(-i * 1.8, -i * 0.8 + 2.0, i * 1.8, i * 1.6),
-                              20 + i * 1.5, 20 + i * 1.5);
-        }
-    }
-
-    // Multi-stop dark glass body.
-    QLinearGradient glass(0, pill.top(), 0, pill.bottom());
-    glass.setColorAt(0.0, QColor(28, 34, 56, comp ? 226 : 255));
-    glass.setColorAt(0.45, QColor(17, 21, 36, comp ? 224 : 255));
-    glass.setColorAt(1.0, QColor(12, 15, 27, comp ? 236 : 255));
-    p.setBrush(glass);
-
-    // Gradient glass rim (Garuda cyan -> neutral -> violet).
-    QLinearGradient rim(pill.left(), pill.top(), pill.right(), pill.bottom());
-    rim.setColorAt(0.0, QColor(125, 207, 255, comp ? 130 : 170));
-    rim.setColorAt(0.5, QColor(255, 255, 255, comp ? 58 : 72));
-    rim.setColorAt(1.0, QColor(187, 154, 247, comp ? 130 : 170));
-    p.setPen(QPen(rim, comp ? 1.1 : 1.5));
-    p.drawRoundedRect(pill, 20, 20);
-
-    // Crisp inner top specular highlight line.
-    p.setPen(QPen(QColor(255, 255, 255, 55), 0.9));
-    p.drawLine(QPointF(pill.left() + 20, pill.top() + 1.2),
-               QPointF(pill.right() - 20, pill.top() + 1.2));
+    design::paintGlassSurface(p, pill, 20, comp,
+                              QColor(m_pal.accent), QColor(m_pal.accentAlt), 1.5, comp ? 4 : 0);
 }
 
 void DockBar::applyDockHints(bool sendMessage) {
@@ -216,6 +190,7 @@ void DockBar::applyDockHints(bool sendMessage) {
     if (!wid) return;
     if (!sendMessage) QGuiApplication::sync();
     m_ewmh->setWindowType(wid, "_NET_WM_WINDOW_TYPE_DOCK");
+    m_ewmh->setAllDesktops(wid, sendMessage);
     m_ewmh->addWmStates(wid, {
         "_NET_WM_STATE_ABOVE",
         "_NET_WM_STATE_STICKY",

@@ -42,7 +42,7 @@ echo ""
 # -----------------------------------------------------------------------
 # 1. Kernel baseline estimate
 # -----------------------------------------------------------------------
-# A typical Debian bookworm kernel + initrd + basic kernel structures uses
+# A typical Debian trixie kernel + initrd + basic kernel structures uses
 # ~40-80 MB.  We use 60 MB as a midpoint estimate.
 KERNEL_MB=60
 echo -e "  Kernel baseline (estimate):         ${KERNEL_MB} MB"
@@ -66,14 +66,18 @@ echo -e "  Xorg (estimated):                   ${XORG_MB} MB"
 echo -e "  Openbox (estimated):                ${OPENBOX_MB} MB"
 
 # -----------------------------------------------------------------------
-# 4. Python DE components
+# 4. Desktop Shell components (native C++20/Qt6 vs legacy Python/PyQt6)
 # -----------------------------------------------------------------------
-# Python3 interpreter + PyQt6 base: ~30-50 MB
-# session.py + taskbar.py + startmenu.py: ~10-20 MB additional
-PYTHON_BASE_MB=40
-DE_EXTRA_MB=15
-echo -e "  Python3 + PyQt6 base:               ${PYTHON_BASE_MB} MB"
-echo -e "  DE components (session/taskbar/etc): ${DE_EXTRA_MB} MB"
+if [[ -x "${ROOTFS}/usr/local/bin/coustom-shell" ]]; then
+    SHELL_BASE_MB=22
+    DE_EXTRA_MB=0
+    echo -e "  Native C++20/Qt6 coustom-shell:     ${SHELL_BASE_MB} MB"
+else
+    SHELL_BASE_MB=40
+    DE_EXTRA_MB=15
+    echo -e "  Python3 + PyQt6 base:               ${SHELL_BASE_MB} MB"
+    echo -e "  DE components (session/taskbar/etc): ${DE_EXTRA_MB} MB"
+fi
 
 # -----------------------------------------------------------------------
 # 5. NetworkManager
@@ -111,7 +115,7 @@ echo -e "  Kernel buffers/slab/misc:           ${MISC_MB} MB"
 # -----------------------------------------------------------------------
 # Total estimate
 # -----------------------------------------------------------------------
-TOTAL_MB=$(( KERNEL_MB + SYSTEMD_MB + XORG_MB + OPENBOX_MB + PYTHON_BASE_MB + DE_EXTRA_MB + NM_MB + JOURNAL_MB + ZRAM_MB + MISC_MB ))
+TOTAL_MB=$(( KERNEL_MB + SYSTEMD_MB + XORG_MB + OPENBOX_MB + SHELL_BASE_MB + DE_EXTRA_MB + NM_MB + JOURNAL_MB + ZRAM_MB + MISC_MB ))
 
 echo ""
 echo -e "${BOLD}=== ESTIMATE ===${RESET}"
@@ -154,6 +158,7 @@ check_item "Man pages stripped" "[[ ! -d '${ROOTFS}/usr/share/man/man1' || -z \"
 check_item "Doc files stripped" "[[ ! -d '${ROOTFS}/usr/share/doc/bash' ]]"
 check_item "dpkg no-docs config" "[[ -f '${ROOTFS}/etc/dpkg/dpkg.cfg.d/no-docs' ]]"
 check_item "ZRAM swap configured" "[[ -f '${ROOTFS}/etc/default/zramswap' ]]"
+check_item "Low-RAM sysctl configured" "[[ -f '${ROOTFS}/etc/sysctl.d/90-coustom-lowram.conf' ]]"
 check_item "apt caches cleaned" "[[ -z \"\$(ls -A '${ROOTFS}/var/cache/apt/archives/' 2>/dev/null | grep -v partial)\" ]]"
 check_item "Python __pycache__ cleaned" "[[ -z \"\$(find '${ROOTFS}/opt/coustom-os/de' -name '__pycache__' 2>/dev/null)\" ]]"
 

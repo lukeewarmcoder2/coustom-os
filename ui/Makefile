@@ -3,19 +3,23 @@ PKG_CFG  ?= pkg-config
 
 SHELL_TARGET := build/coustom-shell
 APPS         := build/coustom-files build/coustom-settings build/coustom-monitor \
-                build/coustom-notes build/coustom-calc build/coustom-about \
+                build/coustom-notes build/coustom-music build/coustom-viewer \
+                build/coustom-installer build/coustom-calc build/coustom-about \
                 build/coustom-lock
 ALL_TARGETS  := $(SHELL_TARGET) $(APPS)
 
+OPTFLAGS ?= -Os -flto=auto -ffunction-sections -fdata-sections
+LDOPT    ?= -Os -flto=auto -Wl,--gc-sections -Wl,--as-needed
+
 PKGS     := Qt6Widgets Qt6Gui Qt6Core Qt6DBus x11
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -fPIC \
+CXXFLAGS := -std=c++20 $(OPTFLAGS) -Wall -Wextra -Wpedantic -fPIC \
             $(shell $(PKG_CFG) --cflags $(PKGS)) -Isrc
-LDFLAGS  := $(shell $(PKG_CFG) --libs $(PKGS))
+LDFLAGS  := $(LDOPT) $(shell $(PKG_CFG) --libs $(PKGS))
 
 QT_PKGS    := Qt6Widgets Qt6Gui Qt6Core
-APP_CFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -fPIC \
+APP_CFLAGS := -std=c++20 $(OPTFLAGS) -Wall -Wextra -Wpedantic -fPIC \
               $(shell $(PKG_CFG) --cflags $(QT_PKGS)) -Isrc
-APP_LIBS   := $(shell $(PKG_CFG) --libs $(QT_PKGS))
+APP_LIBS   := $(LDOPT) $(shell $(PKG_CFG) --libs $(QT_PKGS))
 
 MOC := $(shell $(PKG_CFG) --variable=libexecdir Qt6Core 2>/dev/null)/moc
 ifeq ($(wildcard $(MOC)),)
@@ -23,11 +27,11 @@ ifeq ($(wildcard $(MOC)),)
 endif
 
 HEADERS  := src/blood.hpp src/ewmh.hpp src/desktop.hpp src/topbar.hpp \
-            src/dock.hpp src/launcher.hpp src/popups.hpp src/notifications.hpp \
-            src/session.hpp
+            src/dock.hpp src/launcher.hpp src/switcher.hpp src/popups.hpp \
+            src/notifications.hpp src/session.hpp
 SOURCES  := src/main.cpp src/icons.cpp src/blood.cpp src/ewmh.cpp \
             src/desktop.cpp src/topbar.cpp src/dock.cpp src/launcher.cpp \
-            src/popups.cpp src/notifications.cpp src/session.cpp
+            src/switcher.cpp src/popups.cpp src/notifications.cpp src/session.cpp
 
 MOC_SRCS := $(patsubst src/%.hpp,build/moc_%.cpp,$(HEADERS))
 OBJECTS  := $(patsubst src/%.cpp,build/%.o,$(SOURCES)) \
@@ -64,6 +68,15 @@ build/coustom-monitor: src/apps/monitor_main.cpp src/design.hpp $(SHARED_APP_OBJ
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
 build/coustom-notes: src/apps/notes_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-music: src/apps/music_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-viewer: src/apps/viewer_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
+	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
+
+build/coustom-installer: src/apps/installer_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build
 	$(CXX) $(APP_CFLAGS) $< $(SHARED_APP_OBJS) $(APP_LIBS) -o $@
 
 build/coustom-calc: src/apps/calc_main.cpp src/design.hpp $(SHARED_APP_OBJS) | build

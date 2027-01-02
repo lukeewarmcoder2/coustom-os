@@ -81,10 +81,23 @@ priv fn parse_cpu_stat(text: str) -> (u64, u64) {
     (0, 0)
 }
 
+priv fn slice_from(s: str, start: u64) -> str {
+    if start >= s.len() {
+        return ""
+    }
+    let buf = std.bytes.Bytes.with_capacity(s.len() - start)
+    for i in start..s.len() {
+        buf.push_byte(s.byte(i))
+    }
+    buf.to_str() catch {
+        std.Malformed { .. } => "",
+    }
+}
+
 priv fn parse_mem_kb(text: str, key: str) -> u64 {
     for line in text.lines() {
         if line.starts_with(key) {
-            let rest = line.replace(key, "").trim()
+            let rest = slice_from(line, key.len()).trim()
             let parts = split_spaces(rest)
             return parse_u64_safe(parts.get_cloned(0) ?? "0")
         }
@@ -121,12 +134,12 @@ priv fn parse_proc(pid: u64, status_text: str, stat_text: str) -> Option<ProcEnt
     let mem_kb: u64 = 0
     for line in status_text.lines() {
         if line.starts_with("Name:") {
-            name = line.replace("Name:", "").trim()
+            name = slice_from(line, 5).trim()
         } else if line.starts_with("State:") {
-            let parts = split_spaces(line.replace("State:", ""))
+            let parts = split_spaces(slice_from(line, 6))
             state = parts.get_cloned(0) ?? "S"
         } else if line.starts_with("VmRSS:") {
-            let parts = split_spaces(line.replace("VmRSS:", ""))
+            let parts = split_spaces(slice_from(line, 6))
             mem_kb = parse_u64_safe(parts.get_cloned(0) ?? "0")
         }
     }
@@ -143,8 +156,34 @@ priv fn parse_proc(pid: u64, status_text: str, stat_text: str) -> Option<ProcEnt
 }
 
 priv fn insert_sorted_top(mut list: Vec<ProcEntry>, entry: ProcEntry, limit: u64) {
-    let inserted = false
+    if limit == 0 {
+        return
+    }
     let n = list.len()
+    let reject = false
+    let append_only = false
+    if n > 0 {
+        if list.get_view(n - 1) is .Some(tail) {
+            let beats = entry.mem_mib > tail.mem_mib || (entry.mem_mib == tail.mem_mib && entry.pid < tail.pid)
+            if !beats {
+                if n >= limit {
+                    reject = true
+                } else {
+                    append_only = true
+                }
+            }
+        }
+    } else {
+        append_only = true
+    }
+    if reject {
+        return
+    }
+    if append_only {
+        list.push(entry.clone())
+        return
+    }
+    let inserted = false
     let out: Vec<ProcEntry> = []
     for i in 0..n {
         let cur = list.get_cloned(i)

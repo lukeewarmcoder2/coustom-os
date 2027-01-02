@@ -201,6 +201,48 @@ QIcon battery(const QColor& fg, int percent, bool charging, int size) {
     return c.finish();
 }
 
+QIcon brightness(const QColor& fg, int size) {
+    Canvas c(size);
+    const qreal s = size / 16.0;
+    c.p.setPen(QPen(fg, 1.35, Qt::SolidLine, Qt::RoundCap));
+    c.p.setBrush(Qt::NoBrush);
+    c.p.drawEllipse(QRectF(5.2 * s, 5.2 * s, 5.6 * s, 5.6 * s));
+    for (int i = 0; i < 8; ++i) {
+        c.p.save();
+        c.p.translate(8.0 * s, 8.0 * s);
+        c.p.rotate(i * 45.0);
+        c.p.drawLine(QPointF(0, -6.2 * s), QPointF(0, -4.6 * s));
+        c.p.restore();
+    }
+    return c.finish();
+}
+
+QIcon camera(const QColor& fg, int size) {
+    Canvas c(size);
+    const qreal s = size / 16.0;
+    c.p.setPen(QPen(fg, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    c.p.setBrush(Qt::NoBrush);
+    c.p.drawRoundedRect(QRectF(1.8 * s, 4.4 * s, 12.4 * s, 8.6 * s), 1.8 * s, 1.8 * s);
+    c.p.drawLine(QPointF(5.4 * s, 4.4 * s), QPointF(6.5 * s, 2.8 * s));
+    c.p.drawLine(QPointF(6.5 * s, 2.8 * s), QPointF(9.5 * s, 2.8 * s));
+    c.p.drawLine(QPointF(9.5 * s, 2.8 * s), QPointF(10.6 * s, 4.4 * s));
+    c.p.drawEllipse(QRectF(5.8 * s, 6.5 * s, 4.4 * s, 4.4 * s));
+    return c.finish();
+}
+
+QIcon sliders(const QColor& fg, int size) {
+    Canvas c(size);
+    const qreal s = size / 16.0;
+    c.p.setPen(QPen(fg, 1.35, Qt::SolidLine, Qt::RoundCap));
+    c.p.drawLine(QPointF(2.2 * s, 5.2 * s), QPointF(13.8 * s, 5.2 * s));
+    c.p.drawLine(QPointF(2.2 * s, 10.8 * s), QPointF(13.8 * s, 10.8 * s));
+    c.p.setPen(Qt::NoPen);
+    c.p.setBrush(fg);
+    c.p.drawEllipse(QPointF(10.2 * s, 5.2 * s), 2.1 * s, 2.1 * s);
+    c.p.drawEllipse(QPointF(5.8 * s, 10.8 * s), 2.1 * s, 2.1 * s);
+    return c.finish();
+}
+
 QIcon terminal(int size) {
     Canvas c(size);
     const qreal s = size / 36.0;

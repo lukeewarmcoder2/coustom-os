@@ -1,5 +1,6 @@
 #include "../blood.hpp"
 #include "../design.hpp"
+#include "../hub.hpp"
 #include "../icons.hpp"
 
 #include <QApplication>
@@ -156,16 +157,39 @@ public:
         outer->setContentsMargins(32, 48, 32, 48);
         outer->addStretch(1);
 
-        // Editorial clock above card
-        m_clockLbl = new QLabel();
-        m_clockLbl->setAlignment(Qt::AlignCenter);
-        m_clockLbl->setStyleSheet("color: rgba(235,240,255,240); font-size: 82px; font-weight: 300; letter-spacing: -2px; background: transparent;");
-        outer->addWidget(m_clockLbl);
+        // Editorial clock above card (Infinity Hub styles: minimal | stacked | side)
+        const hub::HubConfig hcfg = hub::load();
+        m_clockStyle = hcfg.lockClockStyle;
+        m_clockSeconds = hcfg.clockSeconds;
 
+        m_clockLbl = new QLabel();
         m_dateLbl = new QLabel();
-        m_dateLbl->setAlignment(Qt::AlignCenter);
-        m_dateLbl->setStyleSheet("color: rgba(186,198,232,210); font-size: 16px; font-weight: 500; background: transparent; margin-bottom: 28px;");
-        outer->addWidget(m_dateLbl);
+        if (m_clockStyle == "stacked") {
+            m_clockLbl->setAlignment(Qt::AlignCenter);
+            m_clockLbl->setStyleSheet("color: rgba(235,240,255,245); font-size: 74px; font-weight: 700; line-height: 0.9; background: transparent;");
+            m_dateLbl->setAlignment(Qt::AlignCenter);
+            m_dateLbl->setStyleSheet("color: rgba(186,198,232,215); font-size: 15px; font-weight: 500; background: transparent; margin-bottom: 24px;");
+            outer->addWidget(m_clockLbl);
+            outer->addWidget(m_dateLbl);
+        } else if (m_clockStyle == "side") {
+            auto* row = new QHBoxLayout();
+            row->setContentsMargins(48, 0, 48, 28);
+            m_clockLbl->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            m_clockLbl->setStyleSheet("color: rgba(235,240,255,240); font-size: 64px; font-weight: 600; background: transparent;");
+            m_dateLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            m_dateLbl->setStyleSheet("color: rgba(186,198,232,215); font-size: 16px; font-weight: 500; background: rgba(255,255,255,14); border: 1px solid rgba(255,255,255,22); border-radius: 12px; padding: 8px 14px;");
+            row->addWidget(m_clockLbl);
+            row->addStretch(1);
+            row->addWidget(m_dateLbl);
+            outer->addLayout(row);
+        } else {
+            m_clockLbl->setAlignment(Qt::AlignCenter);
+            m_clockLbl->setStyleSheet("color: rgba(235,240,255,240); font-size: 82px; font-weight: 300; letter-spacing: -2px; background: transparent;");
+            m_dateLbl->setAlignment(Qt::AlignCenter);
+            m_dateLbl->setStyleSheet("color: rgba(186,198,232,210); font-size: 16px; font-weight: 500; background: transparent; margin-bottom: 28px;");
+            outer->addWidget(m_clockLbl);
+            outer->addWidget(m_dateLbl);
+        }
 
         // Center unlock GlassCard
         auto* cardRow = new QHBoxLayout();
@@ -235,7 +259,7 @@ public:
         m_pwEdit->setFocus(Qt::ActiveWindowFocusReason);
 
         updateClock();
-        m_clockTimer.setInterval(10000);
+        m_clockTimer.setInterval(m_clockSeconds ? 1000 : 10000);
         QObject::connect(&m_clockTimer, &QTimer::timeout, this, [this]() { updateClock(); });
         m_clockTimer.start();
 
@@ -267,7 +291,11 @@ public:
 private:
     void updateClock() {
         const QDateTime now = QDateTime::currentDateTime();
-        m_clockLbl->setText(now.toString("HH:mm"));
+        if (m_clockStyle == "stacked") {
+            m_clockLbl->setText(m_clockSeconds ? now.toString("HH\nmm\nss") : now.toString("HH\nmm"));
+        } else {
+            m_clockLbl->setText(now.toString(m_clockSeconds ? "HH:mm:ss" : "HH:mm"));
+        }
         m_dateLbl->setText(now.toString("dddd  ·  d MMMM yyyy"));
     }
 
@@ -340,6 +368,8 @@ private:
     QLabel* m_statusLbl = nullptr;
     QTimer m_clockTimer;
     QTimer m_guardTimer;
+    QString m_clockStyle = QStringLiteral("minimal");
+    bool m_clockSeconds = false;
     QProcess* m_authProc = nullptr;
 };
 

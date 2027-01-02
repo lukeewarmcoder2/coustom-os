@@ -23,6 +23,8 @@ BLOOD_TOOLS=(
     "monitor:monitor.main:coustom-monitor-data"
     "notes:notes.main:coustom-notes-index"
     "files:files.main:coustom-files-list"
+    "music:music.main:coustom-music-index"
+    "oom:oom.main:coustom-oom"
 )
 
 # Always strip first so a cached rootfs cannot keep a stale toolchain or tool.
@@ -38,7 +40,14 @@ if [[ $WITH_BLOOD != 1 ]]; then
 fi
 
 require_cmd chroot curl sha256sum tar
-[[ -x ${ROOTFS_DIR}/usr/bin/clang-16 ]] || { log ERROR "clang-16 missing: re-run stage 2 with WITH_BLOOD=1"; exit 1; }
+CLANG_BIN=""
+for cand in clang-19 clang-18 clang-17 clang-16 clang; do
+    if [[ -x "${ROOTFS_DIR}/usr/bin/${cand}" ]]; then
+        CLANG_BIN="/usr/bin/${cand}"
+        break
+    fi
+done
+[[ -n "${CLANG_BIN}" ]] || { log ERROR "clang (16+) missing: re-run stage 2 with WITH_BLOOD=1"; exit 1; }
 
 BUILD_DIR=""
 cleanup() {
@@ -71,7 +80,7 @@ install -d -m 0755 "${PREFIX}" "${ROOTFS_DIR}/usr/local/bin"
 tar -xzf "${CACHED}" -C "${PREFIX}" --no-same-owner
 chmod 0755 "${PREFIX}"
 ln -s /opt/blood/blood "${ROOTFS_DIR}/usr/local/bin/blood"
-ln -s /usr/bin/clang-16 "${ROOTFS_DIR}/usr/local/bin/clang"
+ln -s "${CLANG_BIN}" "${ROOTFS_DIR}/usr/local/bin/clang"
 
 # --- Build Blood tools inside the target (its glibc, its clang) ----------------
 # Private /dev, as in stage 2: never expose the host's device nodes.

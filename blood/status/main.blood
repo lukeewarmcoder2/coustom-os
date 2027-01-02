@@ -1,7 +1,7 @@
 /// `coustom-status`: report volume (amixer), network (nmcli), and battery (sysfs).
 namespace status
 
-priv const USAGE: str = "usage: coustom-status [volume|network|battery|connections|volume-set PCT|volume-toggle|wifi on|off|connect NAME|disconnect NAME] [--control NAME] [--json]\n"
+priv const USAGE: str = "usage: coustom-status [volume|network|battery|brightness|connections|wifi-list|volume-set PCT|volume-toggle|brightness-set PCT|wifi on|off|wifi-connect SSID [--password PW]|connect NAME|disconnect NAME] [--control NAME] [--json]\n"
 priv const VOL_TIMEOUT_NS: u64 = 2000000000
 priv const NET_TIMEOUT_NS: u64 = 2500000000
 
@@ -46,10 +46,27 @@ pub struct ConnectionInfo {
 }
 
 @derive(std.Json)
+pub struct BrightnessStatus {
+    pub available: bool,
+    pub percent: u64,
+    pub device: str,
+    pub detail: str,
+}
+
+@derive(std.Json)
+pub struct WifiNetwork {
+    pub ssid: str,
+    pub signal: u64,
+    pub security: str,
+    pub in_use: bool,
+}
+
+@derive(std.Json)
 pub struct Snapshot {
     pub volume: VolumeStatus,
     pub network: NetworkStatus,
     pub battery: BatteryStatus,
+    pub brightness: BrightnessStatus,
 }
 
 priv struct ParsedDevices {
@@ -115,6 +132,20 @@ priv fn missing_battery() -> BatteryStatus {
         status: "",
         name: "",
     }
+}
+
+priv fn unavailable_brightness(detail: str) -> BrightnessStatus {
+    BrightnessStatus {
+        available: false,
+        percent: 0,
+        device: "",
+        detail: detail.clone(),
+    }
+}
+
+priv fn pad3(v: u64) -> str {
+    let c = if v > 999 { 999 } else { v }
+    if c < 10 { "00${c}" } else if c < 100 { "0${c}" } else { "${c}" }
 }
 
 /// Splits an `nmcli -t` line on unescaped colons.
@@ -311,6 +342,57 @@ pub fn parse_nmcli_connections(output: str) -> Vec<ConnectionInfo> {
     conns
 }
 
+/// Parses `nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list`.
+pub fn parse_nmcli_wifi_list(output: str) -> Vec<WifiNetwork> {
+    let raw_nets: Vec<WifiNetwork> = []
+    for raw in output.lines() {
+        let line = raw.trim()
+        if line.is_empty() {
+            continue
+        }
+        let parts = split_nmcli_terse(line)
+        if parts.len() < 4 {
+            continue
+        }
+        let in_use = (parts.get_cloned(0) ?? "").trim() == "*"
+        let ssid = (parts.get_cloned(1) ?? "").trim()
+        if ssid.is_empty() {
+            continue
+        }
+        let sig_raw = (parts.get_cloned(2) ?? "0").trim()
+        let sig = std.num.parse_u64(sig_raw) catch {
+            std.Malformed { .. } => 0,
+            std.Overflow { .. } => 100,
+        }
+        let clamped_sig = if sig > 100 { 100 } else { sig }
+        let sec = (parts.get_cloned(3) ?? "").trim()
+        raw_nets.push(WifiNetwork {
+            ssid: ssid,
+            signal: clamped_sig,
+            security: if sec == "--" { "" } else { sec },
+            in_use: in_use,
+        })
+    }
+
+    // Group by SSID keeping active first, then strongest signal.
+    raw_nets.sort_by_key { n =>
+        let active_rank = if n.in_use { "0" } else { "1" }
+        "${n.ssid}\n${active_rank}${pad3(100 - n.signal)}"
+    }
+    let seen: Set<str> = Set.new()
+    let unique: Vec<WifiNetwork> = []
+    for n in raw_nets {
+        if seen.insert(n.ssid.clone()) {
+            unique.push(n.clone())
+        }
+    }
+    unique.sort_by_key { n =>
+        let active_rank = if n.in_use { "0" } else { "1" }
+        "${active_rank}${pad3(100 - n.signal)}\n${ascii_lower(n.ssid)}"
+    }
+    unique
+}
+
 /// Parses `nmcli radio wifi` output.
 pub fn parse_nmcli_wifi_enabled(output: str) -> Option<bool> {
     let val = ascii_lower(output.trim())
@@ -418,6 +500,37 @@ pub fn set_wifi_enabled(enabled: bool) -> NetworkStatus needs { std.sys.Process 
     let state = if enabled { "on" } else { "off" }
     let _ = run_cmd("nmcli", ["radio", "wifi", state], NET_TIMEOUT_NS)
     collect_network()
+}
+
+/// Lists nearby Wi-Fi networks via `nmcli`.
+pub fn collect_wifi_networks() -> Vec<WifiNetwork> needs { std.sys.Process } {
+    match run_cmd(
+        "nmcli",
+        ["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"],
+        NET_TIMEOUT_NS,
+    ) {
+        .Ok(stdout) => parse_nmcli_wifi_list(stdout),
+        _ => [],
+    }
+}
+
+/// Connects to a Wi-Fi SSID via `nmcli`. Returns error text on failure.
+pub fn connect_wifi_network(ssid: str, password: str) -> Option<str> needs { std.sys.Process } {
+    let outcome = if password.is_empty() {
+        run_cmd("nmcli", ["device", "wifi", "connect", ssid.clone()], NET_TIMEOUT_NS)
+    } else {
+        run_cmd(
+            "nmcli",
+            ["device", "wifi", "connect", ssid.clone(), "password", password.clone()],
+            NET_TIMEOUT_NS,
+        )
+    }
+    match outcome {
+        .Ok(_) => .None,
+        .NotFound => .Some("nmcli not installed"),
+        .TimedOut => .Some("nmcli timed out"),
+        .Failed(msg) => .Some(if msg.is_empty() { "Wi-Fi connection failed" } else { msg }),
+    }
 }
 
 /// Brings a NetworkManager connection up or down. Returns error text on failure.
@@ -565,6 +678,87 @@ pub fn collect_battery() -> BatteryStatus needs { std.sys.Fs } {
     missing_battery()
 }
 
+/// Reads the first backlight device under `/sys/class/backlight`.
+pub fn collect_brightness() -> BrightnessStatus needs { std.sys.Fs } {
+    let base = "/sys/class/backlight"
+    let items = std.sys.Fs.list(base) catch {
+        std.sys.IoError { .. } => return unavailable_brightness("No backlight device"),
+    }
+    items.sort_by_key { item => item.name.clone() }
+    for item in items {
+        let dir = std.path.join(base, item.name)
+        let max_raw = std.sys.Fs.read_text(std.path.join(dir, "max_brightness")) catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        let max_val = std.num.parse_u64(max_raw.trim()) catch {
+            std.Malformed { .. } => continue,
+            std.Overflow { .. } => continue,
+        }
+        if max_val == 0 {
+            continue
+        }
+        let cur_raw = std.sys.Fs.read_text(std.path.join(dir, "brightness")) catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        let cur_val = std.num.parse_u64(cur_raw.trim()) catch {
+            std.Malformed { .. } => continue,
+            std.Overflow { .. } => continue,
+        }
+        let pct = (cur_val * 100 + max_val / 2) / max_val
+        return BrightnessStatus {
+            available: true,
+            percent: if pct > 100 { 100 } else { pct },
+            device: item.name.clone(),
+            detail: "",
+        }
+    }
+    unavailable_brightness("No backlight device")
+}
+
+/// Sets backlight brightness (`1..=100`%) via sysfs, falling back to `brightnessctl`.
+pub fn set_brightness(percent: u64) -> BrightnessStatus needs { std.sys.Fs, std.sys.Process } {
+    let clamped = if percent < 1 { 1 } else if percent > 100 { 100 } else { percent }
+    let base = "/sys/class/backlight"
+    let items = std.sys.Fs.list(base) catch {
+        std.sys.IoError { .. } => return unavailable_brightness("No backlight device"),
+    }
+    items.sort_by_key { item => item.name.clone() }
+    for item in items {
+        let dir = std.path.join(base, item.name)
+        let max_raw = std.sys.Fs.read_text(std.path.join(dir, "max_brightness")) catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        let max_val = std.num.parse_u64(max_raw.trim()) catch {
+            std.Malformed { .. } => continue,
+            std.Overflow { .. } => continue,
+        }
+        if max_val == 0 {
+            continue
+        }
+        let raw_target = (clamped * max_val + 50) / 100
+        let target = if raw_target < 1 { 1 } else if raw_target > max_val { max_val } else { raw_target }
+        let wrote = true
+        std.sys.write_text(std.path.join(dir, "brightness"), "${target}\n") catch {
+            std.sys.IoError { .. } => {
+                wrote = false
+            },
+        }
+        if !wrote {
+            match run_cmd("brightnessctl", ["set", "${clamped}%"], VOL_TIMEOUT_NS) {
+                .Ok(_) => {},
+                .NotFound => return unavailable_brightness("No write access to backlight (install brightnessctl or udev rule)"),
+                .TimedOut => return unavailable_brightness("brightnessctl timed out"),
+                .Failed(msg) => return unavailable_brightness(if msg.is_empty() { "Failed to set brightness" } else { msg }),
+            }
+        }
+        return collect_brightness()
+    }
+    unavailable_brightness("No backlight device")
+}
+
 priv fn render_volume(v: VolumeStatus) -> str {
     if !v.available {
         return "Volume: unavailable (${v.detail})\n"
@@ -591,6 +785,23 @@ priv fn render_battery(b: BatteryStatus) -> str {
     "Battery: ${b.percent}% (${st}, ${b.name})\n"
 }
 
+priv fn render_brightness(br: BrightnessStatus) -> str {
+    if !br.available {
+        return "Brightness: unavailable (${br.detail})\n"
+    }
+    "Brightness: ${br.percent}% (${br.device})\n"
+}
+
+priv fn render_wifi_networks(nets: [WifiNetwork]) -> str {
+    let out = ""
+    for n in nets {
+        let mark = if n.in_use { "*" } else { " " }
+        let sec = if n.security.is_empty() { "open" } else { n.security.clone() }
+        out.push("${mark}\t${n.ssid}\t${n.signal}%\t${sec}\n")
+    }
+    out
+}
+
 priv fn render_connections(conns: [ConnectionInfo]) -> str {
     let out = ""
     for c in conns {
@@ -605,6 +816,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
     let args = std.os.args()
     let json = false
     let control = "Master"
+    let password = ""
     let pos: Vec<str> = []
     let i: u64 = 0
     while i < args.len() {
@@ -619,6 +831,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
             }
             control = args.get_cloned(i + 1) ?? "Master"
             i += 2
+        } else if arg == "--password" {
+            if i + 1 >= args.len() {
+                std.sys.Stdio.eprintln(USAGE.trim())
+                return 2
+            }
+            password = args.get_cloned(i + 1) ?? ""
+            i += 2
         } else {
             pos.push(arg)
             i += 1
@@ -631,6 +850,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
             volume: collect_volume(),
             network: collect_network(),
             battery: collect_battery(),
+            brightness: collect_brightness(),
         }
         if json {
             "${std.json.encode(snap)}\n"
@@ -638,6 +858,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
             let txt = render_volume(snap.volume)
             txt.push(render_network(snap.network))
             txt.push(render_battery(snap.battery))
+            txt.push(render_brightness(snap.brightness))
             txt
         }
     } else if section == "volume" && pos.len() == 1 {
@@ -649,9 +870,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
     } else if section == "battery" && pos.len() == 1 {
         let b = collect_battery()
         if json { "${std.json.encode(b)}\n" } else { render_battery(b) }
+    } else if section == "brightness" && pos.len() == 1 {
+        let br = collect_brightness()
+        if json { "${std.json.encode(br)}\n" } else { render_brightness(br) }
     } else if section == "connections" && pos.len() == 1 {
         let conns = collect_connections()
         if json { "${std.json.encode(conns)}\n" } else { render_connections(conns) }
+    } else if section == "wifi-list" && pos.len() == 1 {
+        let nets = collect_wifi_networks()
+        if json { "${std.json.encode(nets)}\n" } else { render_wifi_networks(nets) }
     } else if section == "volume-set" && pos.len() == 2 {
         let raw_pct = pos.get_cloned(1) ?? ""
         let pct = std.num.parse_u64(raw_pct) catch {
@@ -666,6 +893,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
     } else if section == "volume-toggle" && pos.len() == 1 {
         let v = toggle_mute(control)
         if json { "${std.json.encode(v)}\n" } else { render_volume(v) }
+    } else if section == "brightness-set" && pos.len() == 2 {
+        let raw_pct = pos.get_cloned(1) ?? ""
+        let pct = std.num.parse_u64(raw_pct) catch {
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln(USAGE.trim())
+                return 2
+            },
+            std.Overflow { .. } => 100,
+        }
+        let br = set_brightness(pct)
+        if json { "${std.json.encode(br)}\n" } else { render_brightness(br) }
     } else if section == "wifi" && pos.len() == 2 {
         let mode = ascii_lower(pos.get_cloned(1) ?? "")
         if mode != "on" && mode != "off" {
@@ -673,6 +911,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
             return 2
         }
         let n = set_wifi_enabled(mode == "on")
+        if json { "${std.json.encode(n)}\n" } else { render_network(n) }
+    } else if section == "wifi-connect" && pos.len() == 2 {
+        let ssid = pos.get_cloned(1) ?? ""
+        if connect_wifi_network(ssid, password) is .Some(err) {
+            std.sys.Stdio.eprintln(err)
+            return 1
+        }
+        let n = collect_network()
         if json { "${std.json.encode(n)}\n" } else { render_network(n) }
     } else if (section == "connect" || section == "disconnect") && pos.len() == 2 {
         let name = pos.get_cloned(1) ?? ""

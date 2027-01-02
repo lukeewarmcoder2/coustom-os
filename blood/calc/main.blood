@@ -57,7 +57,7 @@ priv fn lower_slice(s: str, start: u64, stop: u64) -> str {
         i += 1
     }
     out.to_str() catch {
-        std.Malformed { .. } => s.clone(),
+        std.Malformed { .. } => "",
     }
 }
 
@@ -69,8 +69,118 @@ priv fn slice_str(s: str, start: u64, stop: u64) -> str {
         i += 1
     }
     out.to_str() catch {
-        std.Malformed { .. } => s.clone(),
+        std.Malformed { .. } => "",
     }
+}
+
+// Binary scaling subtraction: s = |d|*2^k <= |v| stays exact (Sterbenz's lemma).
+priv fn fmod_exact(v: f64, d: f64) -> f64 {
+    let a = std.f64.abs(v)
+    let b = std.f64.abs(d)
+    if a < b {
+        return v
+    }
+    let s = b
+    let half_a = a * 0.5
+    while s <= half_a {
+        s *= 2.0
+    }
+    while a >= b {
+        if a >= s {
+            a -= s
+        }
+        s *= 0.5
+    }
+    if v < 0.0 { -a } else { a }
+}
+
+priv fn floor_f64(x: f64) -> f64 {
+    let t = std.f64.trunc(x)
+    if x < t { t - 1.0 } else { t }
+}
+
+priv fn ceil_f64(x: f64) -> f64 {
+    let t = std.f64.trunc(x)
+    if x > t { t + 1.0 } else { t }
+}
+
+priv fn round_f64(x: f64) -> f64 {
+    // Values with |x| >= 2^52 are already exact integers in IEEE 754 f64.
+    if std.f64.abs(x) >= 4503599627370496.0 {
+        return x
+    }
+    if x >= 0.0 { std.f64.trunc(x + 0.5) } else { std.f64.trunc(x - 0.5) }
+}
+
+priv fn cbrt_f64(x: f64) -> f64 {
+    if x == 0.0 {
+        return 0.0
+    }
+    let a = std.f64.abs(x)
+    let y = std.f64.pow(a, 1.0 / 3.0)
+    // Two Newton-Raphson steps refine pow(a, 1/3) to full f64 precision.
+    y = (2.0 * y + a / (y * y)) / 3.0
+    y = (2.0 * y + a / (y * y)) / 3.0
+    if x < 0.0 { -y } else { y }
+}
+
+priv fn atan_f64(x: f64) -> f64 {
+    if x == 0.0 {
+        return 0.0
+    }
+    let neg = x < 0.0
+    let v = if neg { -x } else { x }
+    let inv = false
+    if v > 1.0 {
+        v = 1.0 / v
+        inv = true
+    }
+    // Reduce into |u| <= 2 - sqrt(3) so omitted term u^23/23 < 1.4e-16.
+    let shifted = false
+    let sqrt3 = 1.7320508075688772
+    if v > 0.2679491924311227 {
+        v = (sqrt3 * v - 1.0) / (sqrt3 + v)
+        shifted = true
+    }
+    let v2 = v * v
+    let term = v
+    let sum = v
+    let k: u64 = 1
+    while k <= 10 {
+        term = -term * v2
+        let denom = 2 * k + 1
+        sum += term / denom.to_f64()
+        k += 1
+    }
+    if shifted { sum += std.f64.PI / 6.0 }
+    if inv { sum = std.f64.PI * 0.5 - sum }
+    if neg { -sum } else { sum }
+}
+
+priv fn asin_f64(x: f64) -> f64 {
+    if x == 1.0 { return std.f64.PI * 0.5 }
+    if x == -1.0 { return -std.f64.PI * 0.5 }
+    atan_f64(x / std.f64.sqrt(1.0 - x * x))
+}
+
+priv fn acos_f64(x: f64) -> f64 {
+    std.f64.PI * 0.5 - asin_f64(x)
+}
+
+priv fn factorial_f64(x: f64) -> Result<f64, str> {
+    if x < 0.0 || std.f64.trunc(x) != x {
+        return .Err("Factorial requires non-negative integer")
+    }
+    if x > 170.0 {
+        return .Err("Factorial overflow")
+    }
+    let acc = 1.0
+    let i = 2.0
+    while i <= x {
+        acc *= i
+        i += 1.0
+    }
+    .Ok(acc)
 }
 
 priv fn parse_add(mut p: Parser) -> Result<f64, str> {
@@ -123,8 +233,10 @@ priv fn parse_mul(mut p: Parser) -> Result<f64, str> {
                     if d == 0.0 {
                         return .Err("Modulo by zero")
                     }
-                    let q = std.f64.trunc(v / d)
-                    v = v - q * d
+                    if !std.f64.is_finite(v) || !std.f64.is_finite(d) {
+                        return .Err("Math domain error")
+                    }
+                    v = fmod_exact(v, d)
                 },
                 .Err(e) => return .Err(e),
             }
@@ -145,9 +257,29 @@ priv fn parse_pow(mut p: Parser) -> Result<f64, str> {
             .Ok(x) => x,
             .Err(e) => return .Err(e),
         }
+        if base < 0.0 && std.f64.trunc(exp) != exp {
+            return .Err("Negative base with fractional exponent")
+        }
+        if base == 0.0 && exp < 0.0 {
+            return .Err("Division by zero")
+        }
         return .Ok(std.f64.pow(base, exp))
     }
     .Ok(base)
+}
+
+priv fn parse_postfix(mut p: Parser) -> Result<f64, str> {
+    let v = match parse_primary(mut p) {
+        .Ok(x) => x,
+        .Err(e) => return .Err(e),
+    }
+    while match_byte(mut p, 33) {
+        v = match factorial_f64(v) {
+            .Ok(f) => f,
+            .Err(e) => return .Err(e),
+        }
+    }
+    .Ok(v)
 }
 
 priv fn parse_unary(mut p: Parser) -> Result<f64, str> {
@@ -160,7 +292,7 @@ priv fn parse_unary(mut p: Parser) -> Result<f64, str> {
     if match_byte(mut p, 43) {
         return parse_unary(mut p)
     }
-    parse_primary(mut p)
+    parse_postfix(mut p)
 }
 
 priv fn parse_primary(mut p: Parser) -> Result<f64, str> {
@@ -179,8 +311,39 @@ priv fn parse_primary(mut p: Parser) -> Result<f64, str> {
     let n = p.input.len()
     if p.pos < n && (is_digit(p.input.byte(p.pos)) || p.input.byte(p.pos) == 46) {
         let start = p.pos
-        while p.pos < n && (is_digit(p.input.byte(p.pos)) || p.input.byte(p.pos) == 46) {
+        let saw_digit = false
+        let saw_dot = false
+        while p.pos < n {
+            let b = p.input.byte(p.pos)
+            if is_digit(b) {
+                saw_digit = true
+                p.pos += 1
+            } else if b == 46 {
+                if saw_dot {
+                    return .Err("Invalid number")
+                }
+                saw_dot = true
+                p.pos += 1
+            } else {
+                break
+            }
+        }
+        if !saw_digit {
+            return .Err("Invalid number")
+        }
+        if p.pos < n && (p.input.byte(p.pos) == 101 || p.input.byte(p.pos) == 69) {
             p.pos += 1
+            if p.pos < n && (p.input.byte(p.pos) == 43 || p.input.byte(p.pos) == 45) {
+                p.pos += 1
+            }
+            let exp_digits: u64 = 0
+            while p.pos < n && is_digit(p.input.byte(p.pos)) {
+                exp_digits += 1
+                p.pos += 1
+            }
+            if exp_digits == 0 {
+                return .Err("Invalid exponent")
+            }
         }
         let num_str = slice_str(p.input, start, p.pos)
         let parsed = std.num.parse_f64(num_str) catch {
@@ -214,9 +377,23 @@ priv fn parse_primary(mut p: Parser) -> Result<f64, str> {
         if id == "sin" { return .Ok(std.f64.sin(arg)) }
         if id == "cos" { return .Ok(std.f64.cos(arg)) }
         if id == "tan" { return .Ok(std.f64.tan(arg)) }
+        if id == "asin" {
+            if std.f64.abs(arg) > 1.0 { return .Err("Domain error") }
+            return .Ok(asin_f64(arg))
+        }
+        if id == "acos" {
+            if std.f64.abs(arg) > 1.0 { return .Err("Domain error") }
+            return .Ok(acos_f64(arg))
+        }
+        if id == "atan" { return .Ok(atan_f64(arg)) }
         if id == "sqrt" {
             if arg < 0.0 { return .Err("Negative sqrt") }
             return .Ok(std.f64.sqrt(arg))
+        }
+        if id == "cbrt" { return .Ok(cbrt_f64(arg)) }
+        if id == "exp" {
+            if arg > 709.782712893384 { return .Err("Overflow") }
+            return .Ok(std.f64.pow(std.f64.E, arg))
         }
         if id == "ln" {
             if arg <= 0.0 { return .Err("Domain error") }
@@ -227,6 +404,9 @@ priv fn parse_primary(mut p: Parser) -> Result<f64, str> {
             return .Ok(std.f64.log10(arg))
         }
         if id == "abs" { return .Ok(std.f64.abs(arg)) }
+        if id == "floor" { return .Ok(floor_f64(arg)) }
+        if id == "ceil" { return .Ok(ceil_f64(arg)) }
+        if id == "round" { return .Ok(round_f64(arg)) }
         return .Err("Unknown function: ${id}")
     }
 
